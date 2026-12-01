@@ -77,8 +77,17 @@ var _ = Describe("Fleet CLI tree", func() {
 			},
 		}
 		Expect(k8sClient.Create(ctx, deployment)).To(Succeed())
+
+		content := &fleet.Content{
+			ObjectMeta: metav1.ObjectMeta{
+				Name: "s-ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442",
+			},
+		}
+		Expect(k8sClient.Create(ctx, content)).To(Succeed())
+
 		DeferCleanup(func() {
 			_ = k8sClient.Delete(ctx, deployment)
+			_ = k8sClient.Delete(ctx, content)
 		})
 		return deployment
 	}

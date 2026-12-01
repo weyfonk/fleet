@@ -144,7 +144,7 @@ func getBundleDeps(ctx context.Context, c client.Client, obj *unstructured.Unstr
 		res.Children = append(res.Children, resourceTree{Name: bd.Name, Namespace: bd.Namespace, Kind: "bundledeployment"})
 	}
 
-	if manifestID != "" && bundle.Spec.HelmOpOptions == nil {
+	if manifestID == "" && bundle.Spec.HelmOpOptions == nil {
 		resourcesManifest := manifest.FromBundle(&bundle)
 		manifestID, _ = resourcesManifest.ID()
 
@@ -220,7 +220,12 @@ func getDeps(ctx context.Context, c client.Client, obj *unstructured.Unstructure
 }
 
 func output(w io.Writer, tree resourceTree, prefix string) {
-	fmt.Fprintf(w, "%s%s %s / %s", prefix, tree.Kind, tree.Namespace, tree.Name)
+	if tree.Namespace != "" {
+		fmt.Fprintf(w, "%s%s %s / %s", prefix, tree.Kind, tree.Namespace, tree.Name)
+	} else {
+		fmt.Fprintf(w, "%s%s %s", prefix, tree.Kind, tree.Name)
+	}
+
 	for _, c := range tree.Children {
 		fmt.Fprintln(w)
 		output(w, c, "\t"+prefix)

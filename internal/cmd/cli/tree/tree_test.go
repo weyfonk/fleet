@@ -71,7 +71,13 @@ func TestGetDeps_HelmOpUsesHelmOpLabel(t *testing.T) {
 		},
 	}
 
-	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repoLabelBundle, helmOpLabelBundle).Build()
+	content := &v1alpha1.Content{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "s-ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442",
+		},
+	}
+
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repoLabelBundle, helmOpLabelBundle, content).Build()
 
 	tree, err := getDeps(context.Background(), c, newWorkload("HelmOp", "fleet-local", "my-helmop"))
 	if err != nil {
@@ -101,6 +107,7 @@ func TestOutput(t *testing.T) {
 				Kind:      "bundle",
 				Children: []resourceTree{
 					{Name: "my-bundle-local", Namespace: "cluster-ns", Kind: "bundledeployment"},
+					{Name: "my-non-namespaced-resource", Kind: "content"},
 				},
 			},
 		},
@@ -109,10 +116,11 @@ func TestOutput(t *testing.T) {
 	var buf bytes.Buffer
 	output(&buf, tree, "")
 
-	want := " GitRepo fleet-local / my-gitrepo\n" +
-		"\t bundle fleet-local / my-bundle\n" +
-		"\t\t bundledeployment cluster-ns / my-bundle-local\n"
+	want := "GitRepo fleet-local / my-gitrepo\n" +
+		"\tbundle fleet-local / my-bundle\n" +
+		"\t\tbundledeployment cluster-ns / my-bundle-local\n" +
+		"\t\tcontent my-non-namespaced-resource\n"
 	if buf.String() != want {
-		t.Errorf("unexpected output:\n%s\nwant:\n%s", buf.String(), want)
+		t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), want)
 	}
 }
