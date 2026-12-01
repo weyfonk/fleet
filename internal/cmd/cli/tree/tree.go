@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -36,6 +37,7 @@ type resourceTree struct {
 	Name      string
 	Namespace string
 	Kind      string
+	Type      string // for secrets
 
 	Children []resourceTree // empty if the node is a leaf.
 }
@@ -141,7 +143,55 @@ func getBundleDeps(ctx context.Context, c client.Client, obj *unstructured.Unstr
 			return resourceTree{}, fmt.Errorf("failed to get bundle deployment %s/%s: %w", b.Namespace, b.Name, err)
 		}
 
-		res.Children = append(res.Children, resourceTree{Name: bd.Name, Namespace: bd.Namespace, Kind: "bundledeployment"})
+		res.Children = append(
+			res.Children,
+			resourceTree{
+				Name:      bd.Name,
+				Namespace: bd.Namespace,
+				Kind:      "bundledeployment",
+			},
+		)
+
+		// Check secrets owned by the BundleDeployment (e.g. Helm access secrets copied to the cluster
+		// namespace)
+		var secrets corev1.SecretList
+		if err := c.List(ctx, &secrets, client.InNamespace(bd.Namespace)); err != nil {
+			return resourceTree{}, fmt.Errorf(
+				"failed to get secrets for bundledeployment %s/%s: %w",
+				bd.Namespace,
+				bd.Name,
+				err,
+			)
+		}
+
+		for _, s := range secrets.Items {
+			ownerRefs := s.ObjectMeta.GetOwnerReferences()
+			for _, ref := range ownerRefs {
+				if ref.Kind != "BundleDeployment" {
+					continue
+				}
+				/*
+					// FIXME does not work: TypeMeta not populated
+						if ref.APIVersion != bd.TypeMeta.APIVersion {
+							continue
+						}
+				*/
+				if ref.Name != bd.Name {
+					continue
+				}
+
+				res.Children = append(
+					res.Children,
+					resourceTree{
+						Name:      s.Name,
+						Namespace: s.Namespace,
+						Kind:      "secret",
+						Type:      string(s.Type),
+					},
+				)
+				break
+			}
+		}
 	}
 
 	if manifestID == "" && bundle.Spec.HelmOpOptions == nil {
@@ -221,7 +271,11 @@ func getDeps(ctx context.Context, c client.Client, obj *unstructured.Unstructure
 
 func output(w io.Writer, tree resourceTree, prefix string) {
 	if tree.Namespace != "" {
-		fmt.Fprintf(w, "%s%s %s / %s", prefix, tree.Kind, tree.Namespace, tree.Name)
+		typeStr := ""
+		if tree.Type != "" {
+			typeStr = fmt.Sprintf("[%s]", tree.Type)
+		}
+		fmt.Fprintf(w, "%s%s%s %s / %s", prefix, tree.Kind, typeStr, tree.Namespace, tree.Name)
 	} else {
 		fmt.Fprintf(w, "%s%s %s", prefix, tree.Kind, tree.Name)
 	}

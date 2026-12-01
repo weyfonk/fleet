@@ -3,10 +3,13 @@ package tree
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/rancher/fleet/pkg/apis/fleet.cattle.io/v1alpha1"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -92,6 +95,151 @@ func TestGetDeps_HelmOpUsesHelmOpLabel(t *testing.T) {
 	}
 	if tree.Children[0].Name != helmOpLabelBundle.Name {
 		t.Errorf("expected bundle %q, got %q", helmOpLabelBundle.Name, tree.Children[0].Name)
+	}
+}
+
+func TestGetDeps_OwnedSecrets(t *testing.T) {
+	const (
+		workloadNamespace = "fleet-default"
+		workloadName      = "my-workload"
+		bundleName        = "my-bundle"
+		clusterName       = "my-cluster"
+		clusterNamespace  = "cluster-ns"
+		bundleDepName     = "my-bundle-cluster"
+		secretName        = "my-registry-secret"
+	)
+
+	tests := []struct {
+		name       string
+		kind       string
+		label      string
+		secretType corev1.SecretType
+	}{
+		{
+			name:       "gitrepo downstream secret",
+			kind:       "GitRepo",
+			label:      v1alpha1.RepoLabel,
+			secretType: corev1.SecretTypeDockerConfigJson,
+		},
+		{
+			name:       "helmop downstream secret",
+			kind:       "HelmOp",
+			label:      v1alpha1.HelmOpLabel,
+			secretType: corev1.SecretType(v1alpha1.SecretTypeHelmOpsAccess),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			scheme := runtime.NewScheme()
+			if err := v1alpha1.AddToScheme(scheme); err != nil {
+				t.Fatalf("failed to add fleet types to scheme: %v", err)
+			}
+			if err := corev1.AddToScheme(scheme); err != nil {
+				t.Fatalf("failed to add core types to scheme: %v", err)
+			}
+
+			bundle := &v1alpha1.Bundle{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      bundleName,
+					Namespace: workloadNamespace,
+					Labels:    map[string]string{tt.label: workloadName},
+				},
+				Spec: v1alpha1.BundleSpec{
+					BundleDeploymentOptions: v1alpha1.BundleDeploymentOptions{
+						DownstreamResources: []v1alpha1.DownstreamResource{
+							{Kind: "Secret", Name: secretName},
+						},
+					},
+					Targets:    []v1alpha1.BundleTarget{{ClusterName: clusterName}},
+					ContentsID: "manifest-id",
+				},
+			}
+			cluster := &v1alpha1.Cluster{
+				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: workloadNamespace},
+				Status:     v1alpha1.ClusterStatus{Namespace: clusterNamespace},
+			}
+			bd := &v1alpha1.BundleDeployment{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      bundleDepName,
+					Namespace: clusterNamespace,
+					Labels: map[string]string{
+						v1alpha1.BundleLabel:          bundleName,
+						v1alpha1.BundleNamespaceLabel: workloadNamespace,
+					},
+				},
+			}
+
+			secret := func(name string, ownerRef metav1.OwnerReference, secretType corev1.SecretType) *corev1.Secret {
+				return &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:            name,
+						Namespace:       clusterNamespace,
+						OwnerReferences: []metav1.OwnerReference{ownerRef},
+					},
+					Type: secretType,
+				}
+			}
+			ownedSecret := secret(secretName, metav1.OwnerReference{
+				APIVersion: "fleet.cattle.io/v1alpha1",
+				Kind:       "BundleDeployment",
+				Name:       bundleDepName,
+			}, tt.secretType)
+			unownedSecret := secret("unowned-secret", metav1.OwnerReference{
+				APIVersion: "fleet.cattle.io/v1alpha1",
+				Kind:       "BundleDeployment",
+				Name:       "other-bundle-deployment",
+			}, corev1.SecretTypeOpaque)
+			wrongKindSecret := secret("wrong-kind-secret", metav1.OwnerReference{
+				APIVersion: "fleet.cattle.io/v1alpha1",
+				Kind:       "Bundle",
+				Name:       bundleDepName,
+			}, corev1.SecretTypeOpaque)
+
+			c := fake.NewClientBuilder().
+				WithScheme(scheme).
+				WithObjects(bundle, cluster, bd, ownedSecret, unownedSecret, wrongKindSecret).
+				Build()
+
+			got, err := getDeps(context.Background(), c, newWorkload(tt.kind, workloadNamespace, workloadName))
+			if err != nil {
+				t.Fatalf("getDeps failed: %v", err)
+			}
+
+			want := resourceTree{
+				Name:      workloadName,
+				Namespace: workloadNamespace,
+				Kind:      tt.kind,
+				Children: []resourceTree{{
+					Name:      bundleName,
+					Namespace: workloadNamespace,
+					Kind:      "bundle",
+					Children: []resourceTree{
+						{Name: bundleDepName, Namespace: clusterNamespace, Kind: "bundledeployment"},
+						{Name: secretName, Namespace: clusterNamespace, Kind: "secret", Type: string(tt.secretType)},
+					},
+				}},
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("unexpected tree:\n%#v\nwant:\n%#v", got, want)
+			}
+
+			var buf bytes.Buffer
+			output(&buf, got, "")
+			wantOutput := fmt.Sprintf(
+				"%s %s / %s\n"+
+					"\tbundle %s / %s\n"+
+					"\t\tbundledeployment %s / %s\n"+
+					"\t\tsecret[%s] %s / %s\n",
+				tt.kind, workloadNamespace, workloadName,
+				workloadNamespace, bundleName,
+				clusterNamespace, bundleDepName,
+				tt.secretType, clusterNamespace, secretName,
+			)
+			if buf.String() != wantOutput {
+				t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), wantOutput)
+			}
+		})
 	}
 }
 
