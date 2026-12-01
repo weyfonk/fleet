@@ -1,0 +1,94 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	command "github.com/rancher/fleet/internal/cmd"
+	"github.com/spf13/cobra"
+	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/log"
+	"sigs.k8s.io/controller-runtime/pkg/log/zap"
+
+	"github.com/rancher/fleet/internal/cmd/cli/tree"
+)
+
+var (
+	supportedWorkloadTypes = []string{"gitrepo", "helmop", "bundle"}
+)
+
+func NewTree() *cobra.Command {
+	cmd := command.Command(&WorkloadResourceTree{}, cobra.Command{
+		Use:   "tree [flags]",
+		Short: "Display resource tree from workload",
+		Long: `Display a resource tree from a workload.
+
+This command extracts and displays the tree of resources stemming from a GitRepo, a
+HelmOp or a Bundle resource.
+
+Examples:
+  # Show tree from a GitRepo
+  fleet tree my_gitrepo -n my-namespace`,
+	})
+	cmd.SetOut(os.Stdout)
+
+	registerLoggingAndKubeconfigFlags(cmd)
+	return cmd
+}
+
+type WorkloadResourceTree struct {
+	FleetClient
+	Type string `usage:"Type of the workload to look for. Possible values: bundle,gitrepo,helmop" short:"t"`
+	// Namespace is inherited from root flags
+}
+
+// XXX: output in different formats? JSON?
+// XXX: summary? e.g. X resources, with count by kind
+
+func (t *WorkloadResourceTree) PersistentPre(_ *cobra.Command, _ []string) error {
+	if err := t.SetupDebug(); err != nil {
+		return fmt.Errorf("failed to set up debug logging: %w", err)
+	}
+
+	return nil
+}
+
+func (t *WorkloadResourceTree) Run(cmd *cobra.Command, args []string) error {
+	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&zopts)))
+	ctx := log.IntoContext(cmd.Context(), ctrl.Log)
+
+	t.Type = strings.ToLower(t.Type)
+
+	if !slices.Contains(supportedWorkloadTypes, t.Type) {
+		return fmt.Errorf(
+			"unsupported workload type %q; choose one of %s",
+			t.Type,
+			strings.Join(supportedWorkloadTypes, ","),
+		)
+	}
+
+	// XXX: support namespace only, outputting trees for all workloads in the namespace?
+	if len(args) < 1 {
+		return fmt.Errorf("missing argument: workload name")
+	}
+
+	if t.Namespace == "" {
+		return fmt.Errorf("missing argument: workload namespace")
+	}
+
+	cfg, err := getKubeconfig()
+	if err != nil {
+		return err
+	}
+
+	options := tree.Options{
+		Name:         args[0],
+		Namespace:    t.Namespace,
+		WorkloadType: t.Type,
+		Out:          cmd.OutOrStdout(),
+	}
+
+	return tree.Create(ctx, cfg, options)
+}

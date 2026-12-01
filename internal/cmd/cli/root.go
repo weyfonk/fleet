@@ -35,6 +35,8 @@ func App() *cobra.Command {
 		NewAnalyze(),
 		NewDump(),
 		NewBundleDiff(),
+
+		NewTree(),
 	)
 
 	return root

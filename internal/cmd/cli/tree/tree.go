@@ -1,0 +1,232 @@
+package tree
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	batchv1 "k8s.io/api/batch/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
+	"k8s.io/client-go/dynamic"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/rancher/fleet/internal/cmd/controller/target"
+	"github.com/rancher/fleet/internal/manifest"
+	"github.com/rancher/fleet/pkg/apis/fleet.cattle.io/v1alpha1"
+	fleet "github.com/rancher/fleet/pkg/apis/fleet.cattle.io/v1alpha1"
+)
+
+type Options struct {
+	Name         string
+	Namespace    string
+	WorkloadType string
+	Out          io.Writer
+}
+
+type resourceTree struct {
+	Name      string
+	Namespace string
+	Kind      string
+
+	Children []resourceTree // empty if the node is a leaf.
+}
+
+func Create(ctx context.Context, cfg *rest.Config, o Options) error {
+	scheme := runtime.NewScheme()
+	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
+	utilruntime.Must(v1alpha1.AddToScheme(scheme))
+	utilruntime.Must(batchv1.AddToScheme(scheme))
+
+	c, err := createClient(cfg, scheme)
+	if err != nil {
+		return fmt.Errorf("failed to create Kubernetes client: %w", err)
+	}
+
+	d, err := createDynamicClient(cfg)
+	if err != nil {
+		return fmt.Errorf("failed to create dynamic Kubernetes client: %w", err)
+	}
+
+	rID := schema.GroupVersionResource{
+		Group:    "fleet.cattle.io",
+		Version:  "v1alpha1",
+		Resource: o.WorkloadType + "s",
+	}
+
+	obj, err := d.Resource(rID).Namespace(o.Namespace).Get(ctx, o.Name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to get %s %s/%s: %w", o.WorkloadType, o.Namespace, o.Name, err)
+	}
+
+	tree, err := getDeps(ctx, c, obj)
+	if err != nil {
+		return fmt.Errorf("failed to build dependency tree for %s %s/%s: %w", o.WorkloadType, o.Namespace, o.Name, err)
+	}
+
+	out := o.Out
+	if out == nil {
+		out = os.Stdout
+	}
+	output(out, tree, "")
+
+	return nil
+}
+
+func createClient(cfg *rest.Config, scheme *runtime.Scheme) (client.Client, error) {
+	c, err := client.New(cfg, client.Options{Scheme: scheme})
+	if err != nil {
+		return nil, err
+	}
+
+	return c, nil
+}
+
+func createDynamicClient(cfg *rest.Config) (dynamic.Interface, error) {
+	di, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	return di, nil
+}
+
+func getBundleDeps(ctx context.Context, c client.Client, obj *unstructured.Unstructured) (resourceTree, error) {
+	var bundle fleet.Bundle
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &bundle); err != nil {
+		return resourceTree{}, fmt.Errorf(
+			"resource %s/%s should be a bundle, but has the wrong structure",
+			obj.GetNamespace(),
+			obj.GetName(),
+		)
+	}
+
+	manifestID := bundle.Spec.ContentsID
+	builder := target.New(c, c) // XXX: might we need a direct reader?
+
+	matchedTargets, _, err := builder.Targets(ctx, &bundle, manifestID)
+	if err != nil {
+		return resourceTree{}, fmt.Errorf(
+			"failed to compute targets for bundle %s/%s: %w",
+			bundle.Namespace,
+			bundle.Name,
+			err,
+		)
+	}
+
+	res := resourceTree{
+		Name:      bundle.Name,
+		Namespace: bundle.Namespace,
+		Kind:      "bundle",
+	}
+
+	for _, t := range matchedTargets {
+		if t.Deployment == nil {
+			continue
+		}
+
+		b := t.BundleDeployment()
+
+		var bd fleet.BundleDeployment
+
+		if err := c.Get(ctx, client.ObjectKeyFromObject(b), &bd); err != nil {
+			return resourceTree{}, fmt.Errorf("failed to get bundle deployment %s/%s: %w", b.Namespace, b.Name, err)
+		}
+
+		res.Children = append(res.Children, resourceTree{Name: bd.Name, Namespace: bd.Namespace, Kind: "bundledeployment"})
+	}
+
+	if manifestID != "" && bundle.Spec.HelmOpOptions == nil {
+		resourcesManifest := manifest.FromBundle(&bundle)
+		manifestID, _ = resourcesManifest.ID()
+
+		var content fleet.Content
+		if err := c.Get(ctx, types.NamespacedName{Name: manifestID}, &content); err != nil {
+			return resourceTree{}, fmt.Errorf("failed to get content resource for bundle %s/%s: %w", bundle.Namespace, bundle.Name, err)
+		}
+
+		res.Children = append(res.Children, resourceTree{Name: content.Name, Namespace: "", Kind: "content"})
+	}
+	// TODO add secrets
+
+	return res, nil
+}
+
+func getDeps(ctx context.Context, c client.Client, obj *unstructured.Unstructured) (resourceTree, error) {
+	workloadName := obj.GetName()
+	ns := obj.GetNamespace()
+	workloadKind := obj.GetKind()
+	lowerKind := strings.ToLower(workloadKind)
+
+	if lowerKind == "bundle" {
+		return getBundleDeps(ctx, c, obj)
+	}
+
+	bundleLabel := fleet.RepoLabel
+	if lowerKind == "helmop" {
+		bundleLabel = fleet.HelmOpLabel
+	}
+
+	var bundles fleet.BundleList
+	err := c.List(
+		ctx,
+		&bundles,
+		client.InNamespace(ns),
+		client.MatchingLabels{bundleLabel: workloadName},
+	)
+	if err != nil {
+		return resourceTree{}, fmt.Errorf(
+			"failed to get bundles for %s %s/%s: %w",
+			workloadKind,
+			ns,
+			workloadName,
+			err,
+		)
+	}
+
+	deps := resourceTree{
+		Name:      workloadName,
+		Namespace: ns,
+		Kind:      workloadKind,
+	}
+
+	for _, b := range bundles.Items {
+		ub, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&b)
+		if err != nil {
+			return resourceTree{}, fmt.Errorf(
+				"failed to convert bundle %s/%s into unstructured object: %w",
+				b.Namespace,
+				b.Name,
+				err,
+			)
+		}
+
+		bundleDeps, err := getBundleDeps(ctx, c, &unstructured.Unstructured{Object: ub})
+		if err != nil {
+			return resourceTree{}, fmt.Errorf("failed to get deps for bundle %s/%s: %w", b.Namespace, b.Name, err)
+		}
+		deps.Children = append(deps.Children, bundleDeps)
+	}
+
+	return deps, nil
+}
+
+func output(w io.Writer, tree resourceTree, prefix string) {
+	fmt.Fprintf(w, "%s%s %s / %s", prefix, tree.Kind, tree.Namespace, tree.Name)
+	for _, c := range tree.Children {
+		fmt.Fprintln(w)
+		output(w, c, "\t"+prefix)
+	}
+
+	if prefix == "" {
+		fmt.Fprintln(w)
+	}
+}
