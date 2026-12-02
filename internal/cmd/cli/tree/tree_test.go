@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	fakedyn "k8s.io/client-go/dynamic/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -44,8 +45,9 @@ func TestGetDeps_NoBundles(t *testing.T) {
 			}
 
 			c := fake.NewClientBuilder().WithScheme(scheme).Build()
+			d := fakedyn.NewSimpleDynamicClient(scheme)
 
-			_, err := getDeps(context.Background(), c, newWorkload(tt.kind, "fleet-local", "my-workload"))
+			_, err := getDeps(context.Background(), c, d, newWorkload(tt.kind, "fleet-local", "my-workload"))
 			if err != nil {
 				t.Fatalf("expected no error, got %v", err)
 			}
@@ -81,8 +83,9 @@ func TestGetDeps_HelmOpUsesHelmOpLabel(t *testing.T) {
 	}
 
 	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(repoLabelBundle, helmOpLabelBundle, content).Build()
+	d := fakedyn.NewSimpleDynamicClient(scheme)
 
-	tree, err := getDeps(context.Background(), c, newWorkload("HelmOp", "fleet-local", "my-helmop"))
+	tree, err := getDeps(context.Background(), c, d, newWorkload("HelmOp", "fleet-local", "my-helmop"))
 	if err != nil {
 		t.Fatalf("getDeps failed: %v", err)
 	}
@@ -98,7 +101,7 @@ func TestGetDeps_HelmOpUsesHelmOpLabel(t *testing.T) {
 	}
 }
 
-func TestGetDeps_OwnedSecrets(t *testing.T) {
+func TestGetDeps_OwnedResources(t *testing.T) {
 	const (
 		workloadNamespace = "fleet-default"
 		workloadName      = "my-workload"
@@ -107,6 +110,7 @@ func TestGetDeps_OwnedSecrets(t *testing.T) {
 		clusterNamespace  = "cluster-ns"
 		bundleDepName     = "my-bundle-cluster"
 		secretName        = "my-registry-secret"
+		cmName            = "my-config-map"
 	)
 
 	tests := []struct {
@@ -149,6 +153,7 @@ func TestGetDeps_OwnedSecrets(t *testing.T) {
 					BundleDeploymentOptions: v1alpha1.BundleDeploymentOptions{
 						DownstreamResources: []v1alpha1.DownstreamResource{
 							{Kind: "Secret", Name: secretName},
+							{Kind: "ConfigMap", Name: cmName},
 						},
 					},
 					Targets:    []v1alpha1.BundleTarget{{ClusterName: clusterName}},
@@ -196,12 +201,20 @@ func TestGetDeps_OwnedSecrets(t *testing.T) {
 				Name:       bundleDepName,
 			}, corev1.SecretTypeOpaque)
 
+			cm := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      cmName,
+					Namespace: clusterNamespace,
+				},
+			}
+
 			c := fake.NewClientBuilder().
 				WithScheme(scheme).
 				WithObjects(bundle, cluster, bd, ownedSecret, unownedSecret, wrongKindSecret).
 				Build()
+			d := fakedyn.NewSimpleDynamicClient(scheme, cm)
 
-			got, err := getDeps(context.Background(), c, newWorkload(tt.kind, workloadNamespace, workloadName))
+			got, err := getDeps(context.Background(), c, d, newWorkload(tt.kind, workloadNamespace, workloadName))
 			if err != nil {
 				t.Fatalf("getDeps failed: %v", err)
 			}
@@ -217,6 +230,7 @@ func TestGetDeps_OwnedSecrets(t *testing.T) {
 					Children: []resourceTree{
 						{Name: bundleDepName, Namespace: clusterNamespace, Kind: "bundledeployment"},
 						{Name: secretName, Namespace: clusterNamespace, Kind: "secret", Type: string(tt.secretType)},
+						{Name: cmName, Namespace: clusterNamespace, Kind: "configmap"},
 					},
 				}},
 			}
@@ -230,11 +244,13 @@ func TestGetDeps_OwnedSecrets(t *testing.T) {
 				"%s %s / %s\n"+
 					"\tbundle %s / %s\n"+
 					"\t\tbundledeployment %s / %s\n"+
-					"\t\tsecret[%s] %s / %s\n",
+					"\t\tsecret[%s] %s / %s\n"+
+					"\t\tconfigmap %s / %s\n",
 				tt.kind, workloadNamespace, workloadName,
 				workloadNamespace, bundleName,
 				clusterNamespace, bundleDepName,
 				tt.secretType, clusterNamespace, secretName,
+				clusterNamespace, cmName,
 			)
 			if buf.String() != wantOutput {
 				t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), wantOutput)

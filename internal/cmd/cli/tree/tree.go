@@ -69,7 +69,7 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 		return fmt.Errorf("failed to get %s %s/%s: %w", o.WorkloadType, o.Namespace, o.Name, err)
 	}
 
-	tree, err := getDeps(ctx, c, obj)
+	tree, err := getDeps(ctx, c, d, obj)
 	if err != nil {
 		return fmt.Errorf("failed to build dependency tree for %s %s/%s: %w", o.WorkloadType, o.Namespace, o.Name, err)
 	}
@@ -101,7 +101,7 @@ func createDynamicClient(cfg *rest.Config) (dynamic.Interface, error) {
 	return di, nil
 }
 
-func getBundleDeps(ctx context.Context, c client.Client, obj *unstructured.Unstructured) (resourceTree, error) {
+func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, obj *unstructured.Unstructured) (resourceTree, error) {
 	var bundle fleet.Bundle
 	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &bundle); err != nil {
 		return resourceTree{}, fmt.Errorf(
@@ -192,6 +192,26 @@ func getBundleDeps(ctx context.Context, c client.Client, obj *unstructured.Unstr
 				break
 			}
 		}
+
+		for _, dr := range bundle.Spec.DownstreamResources {
+			lowerKind := strings.ToLower(dr.Kind)
+			if lowerKind == "secret" {
+				continue //already handled through secrets above
+			}
+
+			rID := schema.GroupVersionResource{
+				// Group and version are expected to match core resources.
+				Version:  "v1",
+				Resource: lowerKind + "s",
+			}
+
+			_, err := d.Resource(rID).Namespace(bd.Namespace).Get(ctx, dr.Name, metav1.GetOptions{})
+			if err != nil {
+				return resourceTree{}, fmt.Errorf("failed to get %s %s/%s: %w", dr.Kind, bd.Namespace, dr.Name, err)
+			}
+
+			res.Children = append(res.Children, resourceTree{Name: dr.Name, Namespace: bd.Namespace, Kind: lowerKind})
+		}
 	}
 
 	if manifestID == "" && bundle.Spec.HelmOpOptions == nil {
@@ -210,14 +230,14 @@ func getBundleDeps(ctx context.Context, c client.Client, obj *unstructured.Unstr
 	return res, nil
 }
 
-func getDeps(ctx context.Context, c client.Client, obj *unstructured.Unstructured) (resourceTree, error) {
+func getDeps(ctx context.Context, c client.Client, d dynamic.Interface, obj *unstructured.Unstructured) (resourceTree, error) {
 	workloadName := obj.GetName()
 	ns := obj.GetNamespace()
 	workloadKind := obj.GetKind()
 	lowerKind := strings.ToLower(workloadKind)
 
 	if lowerKind == "bundle" {
-		return getBundleDeps(ctx, c, obj)
+		return getBundleDeps(ctx, c, d, obj)
 	}
 
 	bundleLabel := fleet.RepoLabel
@@ -259,7 +279,7 @@ func getDeps(ctx context.Context, c client.Client, obj *unstructured.Unstructure
 			)
 		}
 
-		bundleDeps, err := getBundleDeps(ctx, c, &unstructured.Unstructured{Object: ub})
+		bundleDeps, err := getBundleDeps(ctx, c, d, &unstructured.Unstructured{Object: ub})
 		if err != nil {
 			return resourceTree{}, fmt.Errorf("failed to get deps for bundle %s/%s: %w", b.Namespace, b.Name, err)
 		}
