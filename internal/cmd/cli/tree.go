@@ -21,16 +21,22 @@ var (
 
 func NewTree() *cobra.Command {
 	cmd := command.Command(&WorkloadResourceTree{}, cobra.Command{
-		Use:   "tree [flags]",
+		Use:   "tree [name] [flags]",
 		Short: "Display resource tree from workload",
 		Long: `Display a resource tree from a workload.
 
 This command extracts and displays the tree of resources stemming from a GitRepo, a
 HelmOp or a Bundle resource.
 
+If no name is provided, the tree of every workload of the given type in the
+namespace is displayed.
+
 Examples:
   # Show tree from a GitRepo
-  fleet tree my_gitrepo -n my-namespace`,
+  fleet tree my_gitrepo -n my-namespace
+
+  # Show trees from all GitRepos in a namespace
+  fleet tree --type gitrepo -n my-namespace`,
 	})
 	cmd.SetOut(os.Stdout)
 
@@ -69,11 +75,6 @@ func (t *WorkloadResourceTree) Run(cmd *cobra.Command, args []string) error {
 		)
 	}
 
-	// XXX: support namespace only, outputting trees for all workloads in the namespace?
-	if len(args) < 1 {
-		return fmt.Errorf("missing argument: workload name")
-	}
-
 	if t.Namespace == "" {
 		return fmt.Errorf("missing argument: workload namespace")
 	}
@@ -83,8 +84,13 @@ func (t *WorkloadResourceTree) Run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	name := ""
+	if len(args) > 0 {
+		name = args[0]
+	}
+
 	options := tree.Options{
-		Name:         args[0],
+		Name:         name,
 		Namespace:    t.Namespace,
 		WorkloadType: t.Type,
 		Out:          cmd.OutOrStdout(),

@@ -276,6 +276,75 @@ func TestGetDeps_OwnedResources(t *testing.T) {
 	}
 }
 
+func TestListWorkloads(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatalf("failed to add fleet types to scheme: %v", err)
+	}
+
+	d := fakedyn.NewSimpleDynamicClient(
+		scheme,
+		newWorkload("GitRepo", "my-namespace", "gitrepo-a"),
+		newWorkload("GitRepo", "my-namespace", "gitrepo-b"),
+		newWorkload("GitRepo", "other-namespace", "gitrepo-c"),
+		newWorkload("HelmOp", "my-namespace", "helmop-a"),
+	)
+
+	t.Run("returns a single named workload", func(t *testing.T) {
+		got, err := listWorkloads(context.Background(), d, Options{
+			Name:         "gitrepo-a",
+			Namespace:    "my-namespace",
+			WorkloadType: "gitrepo",
+		})
+		if err != nil {
+			t.Fatalf("listWorkloads failed: %v", err)
+		}
+
+		if len(got) != 1 || got[0].GetName() != "gitrepo-a" {
+			t.Errorf("expected only gitrepo-a, got %#v", got)
+		}
+	})
+
+	t.Run("lists every workload of the type in the namespace when no name is given", func(t *testing.T) {
+		got, err := listWorkloads(context.Background(), d, Options{
+			Namespace:    "my-namespace",
+			WorkloadType: "gitrepo",
+		})
+		if err != nil {
+			t.Fatalf("listWorkloads failed: %v", err)
+		}
+
+		names := make([]string, 0, len(got))
+		for i := range got {
+			names = append(names, got[i].GetName())
+		}
+
+		if len(names) != 2 || !contains(names, "gitrepo-a") || !contains(names, "gitrepo-b") {
+			t.Errorf("expected gitrepo-a and gitrepo-b, got %v", names)
+		}
+	})
+
+	t.Run("returns an error for a missing named workload", func(t *testing.T) {
+		_, err := listWorkloads(context.Background(), d, Options{
+			Name:         "missing",
+			Namespace:    "my-namespace",
+			WorkloadType: "gitrepo",
+		})
+		if err == nil {
+			t.Fatal("expected an error, got nil")
+		}
+	})
+}
+
+func contains(values []string, value string) bool {
+	for _, v := range values {
+		if v == value {
+			return true
+		}
+	}
+	return false
+}
+
 func TestOutput(t *testing.T) {
 	tree := resourceTree{
 		Name:      "my-gitrepo",

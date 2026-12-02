@@ -59,29 +59,60 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 		return fmt.Errorf("failed to create dynamic Kubernetes client: %w", err)
 	}
 
-	rID := schema.GroupVersionResource{
-		Group:    "fleet.cattle.io",
-		Version:  "v1alpha1",
-		Resource: o.WorkloadType + "s",
-	}
-
-	obj, err := d.Resource(rID).Namespace(o.Namespace).Get(ctx, o.Name, metav1.GetOptions{})
+	workloads, err := listWorkloads(ctx, d, o)
 	if err != nil {
-		return fmt.Errorf("failed to get %s %s/%s: %w", o.WorkloadType, o.Namespace, o.Name, err)
-	}
-
-	tree, err := getDeps(ctx, c, d, obj)
-	if err != nil {
-		return fmt.Errorf("failed to build dependency tree for %s %s/%s: %w", o.WorkloadType, o.Namespace, o.Name, err)
+		return err
 	}
 
 	out := o.Out
 	if out == nil {
 		out = os.Stdout
 	}
-	output(out, tree, "")
+
+	for i := range workloads {
+		obj := &workloads[i]
+
+		tree, err := getDeps(ctx, c, d, obj)
+		if err != nil {
+			return fmt.Errorf(
+				"failed to build dependency tree for %s %s/%s: %w",
+				o.WorkloadType,
+				obj.GetNamespace(),
+				obj.GetName(),
+				err,
+			)
+		}
+
+		output(out, tree, "")
+	}
 
 	return nil
+}
+
+// listWorkloads returns the workload matching o.Name, or every workload of
+// o.WorkloadType in o.Namespace when no name is provided.
+func listWorkloads(ctx context.Context, d dynamic.Interface, o Options) ([]unstructured.Unstructured, error) {
+	rID := schema.GroupVersionResource{
+		Group:    "fleet.cattle.io",
+		Version:  "v1alpha1",
+		Resource: o.WorkloadType + "s",
+	}
+
+	if o.Name != "" {
+		obj, err := d.Resource(rID).Namespace(o.Namespace).Get(ctx, o.Name, metav1.GetOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("failed to get %s %s/%s: %w", o.WorkloadType, o.Namespace, o.Name, err)
+		}
+
+		return []unstructured.Unstructured{*obj}, nil
+	}
+
+	list, err := d.Resource(rID).Namespace(o.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("failed to list %ss in namespace %s: %w", o.WorkloadType, o.Namespace, err)
+	}
+
+	return list.Items, nil
 }
 
 func createClient(cfg *rest.Config, scheme *runtime.Scheme) (client.Client, error) {
@@ -341,7 +372,7 @@ func output(w io.Writer, tree resourceTree, prefix string) {
 		}
 
 		fmt.Fprintln(w)
-		output(w, c, "\t"+prefix)
+		output(w, *c, "\t"+prefix)
 	}
 
 	if prefix == "" {

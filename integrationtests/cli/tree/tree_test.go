@@ -127,6 +127,47 @@ var _ = Describe("Fleet CLI tree", func() {
 		})
 	})
 
+	When("no workload name is provided", func() {
+		It("prints the tree of every workload of the given type in the namespace", func() {
+			gitRepoA := &fleet.GitRepo{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "gitrepo-a",
+					Namespace: namespace,
+				},
+				Spec: fleet.GitRepoSpec{
+					Repo: "https://example.com/fleet-examples.git",
+				},
+			}
+			Expect(k8sClient.Create(ctx, gitRepoA)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, gitRepoA)
+			})
+
+			gitRepoB := &fleet.GitRepo{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "gitrepo-b",
+					Namespace: namespace,
+				},
+				Spec: fleet.GitRepoSpec{
+					Repo: "https://example.com/fleet-examples.git",
+				},
+			}
+			Expect(k8sClient.Create(ctx, gitRepoB)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, gitRepoB)
+			})
+
+			buf, _, err := act([]string{"--type", "gitrepo", "--namespace", namespace})
+			Expect(err).NotTo(HaveOccurred())
+
+			output := strings.Split(string(buf.Contents()), "\n")
+			Expect(output).To(ContainElements(
+				"GitRepo "+namespace+" / "+gitRepoA.Name,
+				"GitRepo "+namespace+" / "+gitRepoB.Name,
+			))
+		})
+	})
+
 	When("the root is a GitRepo", func() {
 		It("prints the GitRepo, its bundles and their bundle deployments", func() {
 			gitRepo := &fleet.GitRepo{
