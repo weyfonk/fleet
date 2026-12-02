@@ -15,10 +15,6 @@ import (
 	"github.com/rancher/fleet/internal/cmd/cli/tree"
 )
 
-var (
-	supportedWorkloadTypes = []string{"gitrepo", "helmop", "bundle"}
-)
-
 func NewTree() *cobra.Command {
 	cmd := command.Command(&WorkloadResourceTree{}, cobra.Command{
 		Use:   "tree [name] [flags]",
@@ -29,14 +25,19 @@ This command extracts and displays the tree of resources stemming from a GitRepo
 HelmOp or a Bundle resource.
 
 If no name is provided, the tree of every workload of the given type in the
-namespace is displayed.
+namespace is displayed. If no type is provided either, workloads of all types
+are displayed; bundles owned by a GitRepo or a HelmOp are only shown as part of
+their owner's tree.
 
 Examples:
   # Show tree from a GitRepo
   fleet tree my_gitrepo -n my-namespace
 
   # Show trees from all GitRepos in a namespace
-  fleet tree --type gitrepo -n my-namespace`,
+  fleet tree --type gitrepo -n my-namespace
+
+  # Show trees from all workloads in a namespace
+  fleet tree -n my-namespace`,
 	})
 	cmd.SetOut(os.Stdout)
 
@@ -46,7 +47,7 @@ Examples:
 
 type WorkloadResourceTree struct {
 	FleetClient
-	Type string `usage:"Type of the workload to look for. Possible values: bundle,gitrepo,helmop" short:"t"`
+	Type string `usage:"Type of the workload to look for. Possible values: bundle,gitrepo,helmop. If omitted, all types are listed." short:"t"`
 	// Namespace is inherited from root flags
 }
 
@@ -67,11 +68,11 @@ func (t *WorkloadResourceTree) Run(cmd *cobra.Command, args []string) error {
 
 	t.Type = strings.ToLower(t.Type)
 
-	if !slices.Contains(supportedWorkloadTypes, t.Type) {
+	if t.Type != "" && !slices.Contains(tree.SupportedWorkloadTypes, t.Type) {
 		return fmt.Errorf(
 			"unsupported workload type %q; choose one of %s",
 			t.Type,
-			strings.Join(supportedWorkloadTypes, ","),
+			strings.Join(tree.SupportedWorkloadTypes, ","),
 		)
 	}
 

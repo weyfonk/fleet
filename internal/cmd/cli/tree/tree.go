@@ -9,6 +9,7 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -24,6 +25,10 @@ import (
 	"github.com/rancher/fleet/internal/manifest"
 	"github.com/rancher/fleet/pkg/apis/fleet.cattle.io/v1alpha1"
 	fleet "github.com/rancher/fleet/pkg/apis/fleet.cattle.io/v1alpha1"
+)
+
+var (
+	SupportedWorkloadTypes = []string{"gitrepo", "helmop", "bundle"}
 )
 
 type Options struct {
@@ -59,9 +64,10 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 		return fmt.Errorf("failed to create dynamic Kubernetes client: %w", err)
 	}
 
-	workloads, err := listWorkloads(ctx, d, o)
-	if err != nil {
-		return err
+	types := []string{o.WorkloadType}
+	allTypes := o.WorkloadType == ""
+	if allTypes {
+		types = SupportedWorkloadTypes
 	}
 
 	out := o.Out
@@ -69,50 +75,91 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 		out = os.Stdout
 	}
 
-	for i := range workloads {
-		obj := &workloads[i]
+	for _, workloadType := range types {
+		trees, err := getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes)
+		if err != nil {
+			return err
+		}
+
+		for _, t := range trees {
+			output(out, t, "")
+		}
+	}
+
+	return nil
+}
+
+// getTrees returns the dependency trees for the named workload, or for every
+// workload of the given type in the namespace when no name is provided. In
+// all-types mode, bundles owned by a GitRepo or HelmOp are skipped, as their
+// owner already is listed as a root resource.
+func getTrees(
+	ctx context.Context,
+	c client.Client,
+	d dynamic.Interface,
+	workloadType, namespace, name string,
+	allTypes bool,
+) ([]resourceTree, error) {
+	rID := schema.GroupVersionResource{
+		Group:    "fleet.cattle.io",
+		Version:  "v1alpha1",
+		Resource: workloadType + "s",
+	}
+
+	var resources []unstructured.Unstructured
+
+	if name != "" {
+		obj, err := d.Resource(rID).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			if allTypes && apierrors.IsNotFound(err) {
+				return nil, nil
+			}
+
+			return nil, fmt.Errorf("failed to get %s %s/%s: %w", workloadType, namespace, name, err)
+		}
+
+		resources = []unstructured.Unstructured{*obj}
+	} else {
+		list, err := d.Resource(rID).Namespace(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("failed to list %ss in namespace %s: %w", workloadType, namespace, err)
+		}
+
+		resources = list.Items
+	}
+
+	trees := make([]resourceTree, 0, len(resources))
+
+	for i := range resources {
+		obj := &resources[i]
+
+		if allTypes && workloadType == "bundle" && isOwnedBundle(obj) {
+			continue
+		}
 
 		tree, err := getDeps(ctx, c, d, obj)
 		if err != nil {
-			return fmt.Errorf(
+			return nil, fmt.Errorf(
 				"failed to build dependency tree for %s %s/%s: %w",
-				o.WorkloadType,
+				workloadType,
 				obj.GetNamespace(),
 				obj.GetName(),
 				err,
 			)
 		}
 
-		output(out, tree, "")
+		trees = append(trees, tree)
 	}
 
-	return nil
+	return trees, nil
 }
 
-// listWorkloads returns the workload matching o.Name, or every workload of
-// o.WorkloadType in o.Namespace when no name is provided.
-func listWorkloads(ctx context.Context, d dynamic.Interface, o Options) ([]unstructured.Unstructured, error) {
-	rID := schema.GroupVersionResource{
-		Group:    "fleet.cattle.io",
-		Version:  "v1alpha1",
-		Resource: o.WorkloadType + "s",
-	}
+// isOwnedBundle reports whether the bundle was created by a GitRepo or a
+// HelmOp.
+func isOwnedBundle(obj *unstructured.Unstructured) bool {
+	labels := obj.GetLabels()
 
-	if o.Name != "" {
-		obj, err := d.Resource(rID).Namespace(o.Namespace).Get(ctx, o.Name, metav1.GetOptions{})
-		if err != nil {
-			return nil, fmt.Errorf("failed to get %s %s/%s: %w", o.WorkloadType, o.Namespace, o.Name, err)
-		}
-
-		return []unstructured.Unstructured{*obj}, nil
-	}
-
-	list, err := d.Resource(rID).Namespace(o.Namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to list %ss in namespace %s: %w", o.WorkloadType, o.Namespace, err)
-	}
-
-	return list.Items, nil
+	return labels[fleet.RepoLabel] != "" || labels[fleet.HelmOpLabel] != ""
 }
 
 func createClient(cfg *rest.Config, scheme *runtime.Scheme) (client.Client, error) {

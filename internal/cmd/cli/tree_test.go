@@ -15,11 +15,6 @@ func TestTree_InvalidParameters(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "missing workload kind",
-			args:    []string{"my-workload"},
-			wantErr: `unsupported workload type ""; choose one of gitrepo,helmop,bundle`,
-		},
-		{
 			name:    "unsupported workload kind",
 			args:    []string{"--type", "configmap", "my-workload"},
 			wantErr: `unsupported workload type "configmap"; choose one of gitrepo,helmop,bundle`,
@@ -27,6 +22,11 @@ func TestTree_InvalidParameters(t *testing.T) {
 		{
 			name:    "missing workload namespace",
 			args:    []string{"--type", "gitrepo", "--namespace", "", "my-workload"},
+			wantErr: "missing argument: workload namespace",
+		},
+		{
+			name:    "missing workload namespace without type",
+			args:    []string{"--namespace", ""},
 			wantErr: "missing argument: workload namespace",
 		},
 	}

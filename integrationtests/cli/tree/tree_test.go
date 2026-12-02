@@ -168,6 +168,87 @@ var _ = Describe("Fleet CLI tree", func() {
 		})
 	})
 
+	When("no workload type is provided", func() {
+		It("lists workloads of all types without duplicating owned bundles", func() {
+			gitRepo := &fleet.GitRepo{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "gitrepo-root",
+					Namespace: namespace,
+				},
+				Spec: fleet.GitRepoSpec{
+					Repo: "https://example.com/fleet-examples.git",
+				},
+			}
+			Expect(k8sClient.Create(ctx, gitRepo)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, gitRepo)
+			})
+
+			gitRepoBundle := &fleet.Bundle{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "gitrepo-root-bundle",
+					Namespace: namespace,
+					Labels:    map[string]string{fleet.RepoLabel: gitRepo.Name},
+				},
+				Spec: fleet.BundleSpec{ContentsID: "manifest-id"},
+			}
+			Expect(k8sClient.Create(ctx, gitRepoBundle)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, gitRepoBundle)
+			})
+
+			helmOp := &fleet.HelmOp{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "helmop-root",
+					Namespace: namespace,
+				},
+			}
+			Expect(k8sClient.Create(ctx, helmOp)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, helmOp)
+			})
+
+			helmOpBundle := &fleet.Bundle{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "helmop-root-bundle",
+					Namespace: namespace,
+					Labels:    map[string]string{fleet.HelmOpLabel: helmOp.Name},
+				},
+				Spec: fleet.BundleSpec{ContentsID: "manifest-id"},
+			}
+			Expect(k8sClient.Create(ctx, helmOpBundle)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, helmOpBundle)
+			})
+
+			standaloneBundle := &fleet.Bundle{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "standalone-bundle",
+					Namespace: namespace,
+				},
+				Spec: fleet.BundleSpec{ContentsID: "manifest-id"},
+			}
+			Expect(k8sClient.Create(ctx, standaloneBundle)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, standaloneBundle)
+			})
+
+			buf, _, err := act([]string{"--namespace", namespace})
+			Expect(err).NotTo(HaveOccurred())
+
+			output := strings.Split(string(buf.Contents()), "\n")
+			Expect(output).To(ContainElements(
+				"GitRepo "+namespace+" / "+gitRepo.Name,
+				"\tbundle "+namespace+" / "+gitRepoBundle.Name,
+				"HelmOp "+namespace+" / "+helmOp.Name,
+				"\tbundle "+namespace+" / "+helmOpBundle.Name,
+				"bundle "+namespace+" / "+standaloneBundle.Name,
+			))
+			Expect(output).NotTo(ContainElement("bundle " + namespace + " / " + gitRepoBundle.Name))
+			Expect(output).NotTo(ContainElement("bundle " + namespace + " / " + helmOpBundle.Name))
+		})
+	})
+
 	When("the root is a GitRepo", func() {
 		It("prints the GitRepo, its bundles and their bundle deployments", func() {
 			gitRepo := &fleet.GitRepo{

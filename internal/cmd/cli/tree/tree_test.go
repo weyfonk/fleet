@@ -276,7 +276,15 @@ func TestGetDeps_OwnedResources(t *testing.T) {
 	}
 }
 
-func TestListWorkloads(t *testing.T) {
+func newBundle(namespace, name string, labels map[string]string) *unstructured.Unstructured {
+	bundle := newWorkload("Bundle", namespace, name)
+	bundle.SetLabels(labels)
+	_ = unstructured.SetNestedField(bundle.Object, "some-manifest-id", "spec", "contentsId")
+
+	return bundle
+}
+
+func TestGetTrees(t *testing.T) {
 	scheme := runtime.NewScheme()
 	if err := v1alpha1.AddToScheme(scheme); err != nil {
 		t.Fatalf("failed to add fleet types to scheme: %v", err)
@@ -288,35 +296,32 @@ func TestListWorkloads(t *testing.T) {
 		newWorkload("GitRepo", "my-namespace", "gitrepo-b"),
 		newWorkload("GitRepo", "other-namespace", "gitrepo-c"),
 		newWorkload("HelmOp", "my-namespace", "helmop-a"),
+		newBundle("my-namespace", "gitrepo-a-bundle", map[string]string{v1alpha1.RepoLabel: "gitrepo-a"}),
+		newBundle("my-namespace", "helmop-a-bundle", map[string]string{v1alpha1.HelmOpLabel: "helmop-a"}),
+		newBundle("my-namespace", "standalone-bundle", nil),
 	)
+	c := fake.NewClientBuilder().WithScheme(scheme).Build()
 
 	t.Run("returns a single named workload", func(t *testing.T) {
-		got, err := listWorkloads(context.Background(), d, Options{
-			Name:         "gitrepo-a",
-			Namespace:    "my-namespace",
-			WorkloadType: "gitrepo",
-		})
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "gitrepo-a", false)
 		if err != nil {
-			t.Fatalf("listWorkloads failed: %v", err)
+			t.Fatalf("getTrees failed: %v", err)
 		}
 
-		if len(got) != 1 || got[0].GetName() != "gitrepo-a" {
+		if len(got) != 1 || got[0].Name != "gitrepo-a" {
 			t.Errorf("expected only gitrepo-a, got %#v", got)
 		}
 	})
 
 	t.Run("lists every workload of the type in the namespace when no name is given", func(t *testing.T) {
-		got, err := listWorkloads(context.Background(), d, Options{
-			Namespace:    "my-namespace",
-			WorkloadType: "gitrepo",
-		})
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "", false)
 		if err != nil {
-			t.Fatalf("listWorkloads failed: %v", err)
+			t.Fatalf("getTrees failed: %v", err)
 		}
 
 		names := make([]string, 0, len(got))
 		for i := range got {
-			names = append(names, got[i].GetName())
+			names = append(names, got[i].Name)
 		}
 
 		if len(names) != 2 || !contains(names, "gitrepo-a") || !contains(names, "gitrepo-b") {
@@ -324,14 +329,43 @@ func TestListWorkloads(t *testing.T) {
 		}
 	})
 
-	t.Run("returns an error for a missing named workload", func(t *testing.T) {
-		_, err := listWorkloads(context.Background(), d, Options{
-			Name:         "missing",
-			Namespace:    "my-namespace",
-			WorkloadType: "gitrepo",
-		})
+	t.Run("returns an error for a missing named workload with an explicit type", func(t *testing.T) {
+		_, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "missing", false)
 		if err == nil {
 			t.Fatal("expected an error, got nil")
+		}
+	})
+
+	t.Run("skips a missing named workload when all types are listed", func(t *testing.T) {
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "missing", true)
+		if err != nil {
+			t.Fatalf("getTrees failed: %v", err)
+		}
+
+		if len(got) != 0 {
+			t.Errorf("expected no trees, got %#v", got)
+		}
+	})
+
+	t.Run("skips bundles owned by GitRepos or HelmOps when all types are listed", func(t *testing.T) {
+		got, err := getTrees(context.Background(), c, d, "bundle", "my-namespace", "", true)
+		if err != nil {
+			t.Fatalf("getTrees failed: %v", err)
+		}
+
+		if len(got) != 1 || got[0].Name != "standalone-bundle" {
+			t.Errorf("expected only standalone-bundle, got %#v", got)
+		}
+	})
+
+	t.Run("does not skip owned bundles when the bundle type is explicit", func(t *testing.T) {
+		got, err := getTrees(context.Background(), c, d, "bundle", "my-namespace", "", false)
+		if err != nil {
+			t.Fatalf("getTrees failed: %v", err)
+		}
+
+		if len(got) != 3 {
+			t.Errorf("expected 3 bundles, got %#v", got)
 		}
 	})
 }
