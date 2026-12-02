@@ -37,9 +37,10 @@ type resourceTree struct {
 	Name      string
 	Namespace string
 	Kind      string
+	Source    string // (optional) for indicating which workload field references, or led to creation of, the resource.
 	Type      string // for secrets
 
-	Children []resourceTree // empty if the node is a leaf.
+	Children []*resourceTree // empty if the node is a leaf.
 }
 
 func Create(ctx context.Context, cfg *rest.Config, o Options) error {
@@ -145,7 +146,7 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 
 		res.Children = append(
 			res.Children,
-			resourceTree{
+			&resourceTree{
 				Name:      bd.Name,
 				Namespace: bd.Namespace,
 				Kind:      "bundledeployment",
@@ -182,7 +183,7 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 
 				res.Children = append(
 					res.Children,
-					resourceTree{
+					&resourceTree{
 						Name:      s.Name,
 						Namespace: s.Namespace,
 						Kind:      "secret",
@@ -195,8 +196,30 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 
 		for _, dr := range bundle.Spec.DownstreamResources {
 			lowerKind := strings.ToLower(dr.Kind)
+			alreadyAdded := false
+
 			if lowerKind == "secret" {
-				continue //already handled through secrets above
+				//already handled through secrets above; add downstream resources marker if applicable.
+				for _, c := range res.Children {
+					if c.Kind != "secret" {
+						continue
+					}
+
+					if c.Namespace != bd.Namespace {
+						continue
+					}
+
+					if c.Name == dr.Name {
+						c.Source = "DownstreamResources"
+						alreadyAdded = true
+
+						break
+					}
+				}
+			}
+
+			if alreadyAdded {
+				continue
 			}
 
 			rID := schema.GroupVersionResource{
@@ -210,7 +233,14 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 				return resourceTree{}, fmt.Errorf("failed to get %s %s/%s: %w", dr.Kind, bd.Namespace, dr.Name, err)
 			}
 
-			res.Children = append(res.Children, resourceTree{Name: dr.Name, Namespace: bd.Namespace, Kind: lowerKind})
+			res.Children = append(
+				res.Children,
+				&resourceTree{
+					Name:      dr.Name,
+					Namespace: bd.Namespace,
+					Kind:      lowerKind,
+					Source:    "DownstreamResources",
+				})
 		}
 	}
 
@@ -223,7 +253,7 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 			return resourceTree{}, fmt.Errorf("failed to get content resource for bundle %s/%s: %w", bundle.Namespace, bundle.Name, err)
 		}
 
-		res.Children = append(res.Children, resourceTree{Name: content.Name, Namespace: "", Kind: "content"})
+		res.Children = append(res.Children, &resourceTree{Name: content.Name, Namespace: "", Kind: "content"})
 	}
 	// TODO add secrets
 
@@ -283,7 +313,7 @@ func getDeps(ctx context.Context, c client.Client, d dynamic.Interface, obj *uns
 		if err != nil {
 			return resourceTree{}, fmt.Errorf("failed to get deps for bundle %s/%s: %w", b.Namespace, b.Name, err)
 		}
-		deps.Children = append(deps.Children, bundleDeps)
+		deps.Children = append(deps.Children, &bundleDeps)
 	}
 
 	return deps, nil
@@ -295,12 +325,21 @@ func output(w io.Writer, tree resourceTree, prefix string) {
 		if tree.Type != "" {
 			typeStr = fmt.Sprintf("[%s]", tree.Type)
 		}
-		fmt.Fprintf(w, "%s%s%s %s / %s", prefix, tree.Kind, typeStr, tree.Namespace, tree.Name)
+
+		sourceStr := ""
+		if tree.Source != "" {
+			sourceStr = fmt.Sprintf(" (from: %s)", tree.Source)
+		}
+		fmt.Fprintf(w, "%s%s%s %s / %s%s", prefix, tree.Kind, typeStr, tree.Namespace, tree.Name, sourceStr)
 	} else {
 		fmt.Fprintf(w, "%s%s %s", prefix, tree.Kind, tree.Name)
 	}
 
 	for _, c := range tree.Children {
+		if c == nil {
+			continue // should not happen
+		}
+
 		fmt.Fprintln(w)
 		output(w, c, "\t"+prefix)
 	}

@@ -223,16 +223,33 @@ func TestGetDeps_OwnedResources(t *testing.T) {
 				Name:      workloadName,
 				Namespace: workloadNamespace,
 				Kind:      tt.kind,
-				Children: []resourceTree{{
-					Name:      bundleName,
-					Namespace: workloadNamespace,
-					Kind:      "bundle",
-					Children: []resourceTree{
-						{Name: bundleDepName, Namespace: clusterNamespace, Kind: "bundledeployment"},
-						{Name: secretName, Namespace: clusterNamespace, Kind: "secret", Type: string(tt.secretType)},
-						{Name: cmName, Namespace: clusterNamespace, Kind: "configmap"},
+				Children: []*resourceTree{
+					{
+						Name:      bundleName,
+						Namespace: workloadNamespace,
+						Kind:      "bundle",
+						Children: []*resourceTree{
+							{
+								Name:      bundleDepName,
+								Namespace: clusterNamespace,
+								Kind:      "bundledeployment",
+							},
+							{
+								Name:      secretName,
+								Namespace: clusterNamespace,
+								Kind:      "secret",
+								Type:      string(tt.secretType),
+								Source:    "DownstreamResources",
+							},
+							{
+								Name:      cmName,
+								Namespace: clusterNamespace,
+								Kind:      "configmap",
+								Source:    "DownstreamResources",
+							},
+						},
 					},
-				}},
+				},
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("unexpected tree:\n%#v\nwant:\n%#v", got, want)
@@ -244,8 +261,8 @@ func TestGetDeps_OwnedResources(t *testing.T) {
 				"%s %s / %s\n"+
 					"\tbundle %s / %s\n"+
 					"\t\tbundledeployment %s / %s\n"+
-					"\t\tsecret[%s] %s / %s\n"+
-					"\t\tconfigmap %s / %s\n",
+					"\t\tsecret[%s] %s / %s (from: DownstreamResources)\n"+
+					"\t\tconfigmap %s / %s (from: DownstreamResources)\n",
 				tt.kind, workloadNamespace, workloadName,
 				workloadNamespace, bundleName,
 				clusterNamespace, bundleDepName,
@@ -264,12 +281,12 @@ func TestOutput(t *testing.T) {
 		Name:      "my-gitrepo",
 		Namespace: "fleet-local",
 		Kind:      "GitRepo",
-		Children: []resourceTree{
+		Children: []*resourceTree{
 			{
 				Name:      "my-bundle",
 				Namespace: "fleet-local",
 				Kind:      "bundle",
-				Children: []resourceTree{
+				Children: []*resourceTree{
 					{Name: "my-bundle-local", Namespace: "cluster-ns", Kind: "bundledeployment"},
 					{Name: "my-non-namespaced-resource", Kind: "content"},
 				},
