@@ -329,6 +329,43 @@ func TestGetTrees(t *testing.T) {
 		}
 	})
 
+	t.Run("lists workloads across all namespaces when no namespace is given", func(t *testing.T) {
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "", "", false)
+		if err != nil {
+			t.Fatalf("getTrees failed: %v", err)
+		}
+
+		names := make([]string, 0, len(got))
+		for i := range got {
+			names = append(names, got[i].Name)
+		}
+
+		if len(names) != 3 ||
+			!contains(names, "gitrepo-a") ||
+			!contains(names, "gitrepo-b") ||
+			!contains(names, "gitrepo-c") {
+			t.Errorf("expected gitrepo-a, gitrepo-b and gitrepo-c, got %v", names)
+		}
+	})
+
+	t.Run("returns a named workload across all namespaces", func(t *testing.T) {
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "", "gitrepo-c", false)
+		if err != nil {
+			t.Fatalf("getTrees failed: %v", err)
+		}
+
+		if len(got) != 1 || got[0].Name != "gitrepo-c" {
+			t.Errorf("expected only gitrepo-c, got %#v", got)
+		}
+	})
+
+	t.Run("returns an error for a missing named workload across all namespaces", func(t *testing.T) {
+		_, err := getTrees(context.Background(), c, d, "gitrepo", "", "missing", false)
+		if err == nil {
+			t.Fatal("expected an error, got nil")
+		}
+	})
+
 	t.Run("returns an error for a missing named workload with an explicit type", func(t *testing.T) {
 		_, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "missing", false)
 		if err == nil {

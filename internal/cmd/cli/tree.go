@@ -29,6 +29,8 @@ namespace is displayed. If no type is provided either, workloads of all types
 are displayed; bundles owned by a GitRepo or a HelmOp are only shown as part of
 their owner's tree.
 
+If no namespace is provided, workloads are looked up across all namespaces.
+
 Examples:
   # Show tree from a GitRepo
   fleet tree my_gitrepo -n my-namespace
@@ -37,7 +39,10 @@ Examples:
   fleet tree --type gitrepo -n my-namespace
 
   # Show trees from all workloads in a namespace
-  fleet tree -n my-namespace`,
+  fleet tree -n my-namespace
+
+  # Show trees from all workloads in all namespaces
+  fleet tree`,
 	})
 	cmd.SetOut(os.Stdout)
 
@@ -49,6 +54,16 @@ type WorkloadResourceTree struct {
 	FleetClient
 	Type string `usage:"Type of the workload to look for. Possible values: bundle,gitrepo,helmop. If omitted, all types are listed." short:"t"`
 	// Namespace is inherited from root flags
+}
+
+// Customize makes the namespace optional for this command: when -n is not
+// specified, resources are looked up across all namespaces instead of the
+// FleetClient default namespace.
+func (*WorkloadResourceTree) Customize(cmd *cobra.Command) {
+	if f := cmd.PersistentFlags().Lookup("namespace"); f != nil {
+		f.DefValue = ""
+		_ = f.Value.Set("")
+	}
 }
 
 // XXX: output in different formats? JSON?
@@ -74,10 +89,6 @@ func (t *WorkloadResourceTree) Run(cmd *cobra.Command, args []string) error {
 			t.Type,
 			strings.Join(tree.SupportedWorkloadTypes, ","),
 		)
-	}
-
-	if t.Namespace == "" {
-		return fmt.Errorf("missing argument: workload namespace")
 	}
 
 	cfg, err := getKubeconfig()

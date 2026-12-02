@@ -249,6 +249,62 @@ var _ = Describe("Fleet CLI tree", func() {
 		})
 	})
 
+	When("no namespace is provided", func() {
+		It("lists workloads across all namespaces", func() {
+			otherNamespace, err := utils.NewNamespaceName()
+			Expect(err).ToNot(HaveOccurred())
+			Expect(k8sClient.Create(ctx, &corev1.Namespace{
+				ObjectMeta: metav1.ObjectMeta{
+					Name: otherNamespace,
+				},
+			})).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, &corev1.Namespace{
+					ObjectMeta: metav1.ObjectMeta{
+						Name: otherNamespace,
+					},
+				})
+			})
+
+			gitRepoA := &fleet.GitRepo{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "gitrepo-in-first-namespace",
+					Namespace: namespace,
+				},
+				Spec: fleet.GitRepoSpec{
+					Repo: "https://example.com/fleet-examples.git",
+				},
+			}
+			Expect(k8sClient.Create(ctx, gitRepoA)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, gitRepoA)
+			})
+
+			gitRepoB := &fleet.GitRepo{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "gitrepo-in-second-namespace",
+					Namespace: otherNamespace,
+				},
+				Spec: fleet.GitRepoSpec{
+					Repo: "https://example.com/fleet-examples.git",
+				},
+			}
+			Expect(k8sClient.Create(ctx, gitRepoB)).To(Succeed())
+			DeferCleanup(func() {
+				_ = k8sClient.Delete(ctx, gitRepoB)
+			})
+
+			buf, _, err := act([]string{"--type", "gitrepo"})
+			Expect(err).NotTo(HaveOccurred())
+
+			output := strings.Split(string(buf.Contents()), "\n")
+			Expect(output).To(ContainElements(
+				"GitRepo "+namespace+" / "+gitRepoA.Name,
+				"GitRepo "+otherNamespace+" / "+gitRepoB.Name,
+			))
+		})
+	})
+
 	When("the root is a GitRepo", func() {
 		It("prints the GitRepo, its bundles and their bundle deployments", func() {
 			gitRepo := &fleet.GitRepo{

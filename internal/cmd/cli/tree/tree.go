@@ -90,9 +90,9 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 }
 
 // getTrees returns the dependency trees for the named workload, or for every
-// workload of the given type in the namespace when no name is provided. In
-// all-types mode, bundles owned by a GitRepo or HelmOp are skipped, as their
-// owner already is listed as a root resource.
+// workload of the given type when no name is provided. An empty namespace
+// searches across all namespaces. In all-types mode, bundles owned by a GitRepo
+// or HelmOp are skipped, as their owner already is listed as a root resource.
 func getTrees(
 	ctx context.Context,
 	c client.Client,
@@ -108,7 +108,7 @@ func getTrees(
 
 	var resources []unstructured.Unstructured
 
-	if name != "" {
+	if namespace != "" && name != "" {
 		obj, err := d.Resource(rID).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			if allTypes && apierrors.IsNotFound(err) {
@@ -120,12 +120,44 @@ func getTrees(
 
 		resources = []unstructured.Unstructured{*obj}
 	} else {
-		list, err := d.Resource(rID).Namespace(namespace).List(ctx, metav1.ListOptions{})
+		var (
+			list *unstructured.UnstructuredList
+			err  error
+		)
+
+		if namespace != "" {
+			list, err = d.Resource(rID).Namespace(namespace).List(ctx, metav1.ListOptions{})
+		} else {
+			list, err = d.Resource(rID).List(ctx, metav1.ListOptions{})
+		}
 		if err != nil {
-			return nil, fmt.Errorf("failed to list %ss in namespace %s: %w", workloadType, namespace, err)
+			if namespace != "" {
+				return nil, fmt.Errorf("failed to list %ss in namespace %s: %w", workloadType, namespace, err)
+			}
+
+			return nil, fmt.Errorf("failed to list %ss: %w", workloadType, err)
 		}
 
 		resources = list.Items
+	}
+
+	if name != "" {
+		named := resources[:0]
+		for i := range resources {
+			if resources[i].GetName() == name {
+				named = append(named, resources[i])
+			}
+		}
+		resources = named
+
+		if len(resources) == 0 && !allTypes {
+			return nil, fmt.Errorf(
+				"failed to get %s %s: %w",
+				workloadType,
+				name,
+				apierrors.NewNotFound(rID.GroupResource(), name),
+			)
+		}
 	}
 
 	trees := make([]resourceTree, 0, len(resources))

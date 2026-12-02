@@ -19,16 +19,6 @@ func TestTree_InvalidParameters(t *testing.T) {
 			args:    []string{"--type", "configmap", "my-workload"},
 			wantErr: `unsupported workload type "configmap"; choose one of gitrepo,helmop,bundle`,
 		},
-		{
-			name:    "missing workload namespace",
-			args:    []string{"--type", "gitrepo", "--namespace", "", "my-workload"},
-			wantErr: "missing argument: workload namespace",
-		},
-		{
-			name:    "missing workload namespace without type",
-			args:    []string{"--namespace", ""},
-			wantErr: "missing argument: workload namespace",
-		},
 	}
 
 	for _, tt := range tests {
@@ -56,8 +46,8 @@ func TestTree_NamespaceFlag(t *testing.T) {
 		want string
 	}{
 		{
-			name: "defaults to fleet-local",
-			want: "fleet-local",
+			name: "defaults to all namespaces",
+			want: "",
 		},
 		{
 			name: "uses explicit namespace",
