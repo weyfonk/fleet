@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/rancher/fleet/pkg/apis/fleet.cattle.io/v1alpha1"
@@ -535,5 +536,53 @@ func TestOutputPrettyAll(t *testing.T) {
 		"Summary: GitRepos (2), HelmOps (1), Bundles (3)\n"
 	if buf.String() != want {
 		t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), want)
+	}
+}
+
+func TestOutputPrettyAllSummaryIncludesNestedResources(t *testing.T) {
+	trees := map[string][]*resourceTree{
+		"gitrepo": {
+			{
+				Name:      "gitrepo-a",
+				Namespace: "fleet-local",
+				Kind:      "GitRepo",
+				Children: []*resourceTree{
+					{
+						Name:      "gitrepo-a-bundle",
+						Namespace: "fleet-local",
+						Kind:      "bundle",
+						Children: []*resourceTree{
+							{
+								Name:      "gitrepo-a-bundle-local",
+								Namespace: "cluster-ns",
+								Kind:      "bundledeployment",
+								Children: []*resourceTree{
+									{Name: "registry-secret", Namespace: "cluster-ns", Kind: "secret"},
+									{Name: "settings", Namespace: "cluster-ns", Kind: "configmap"},
+								},
+							},
+							{Name: "manifest-content", Kind: "content"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	err := outputPrettyAll(
+		&buf,
+		[]string{"gitrepo", "helmop", "bundle"},
+		func(workloadType string) ([]*resourceTree, error) {
+			return trees[workloadType], nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("outputPrettyAll failed: %v", err)
+	}
+
+	wantSummary := "Summary: GitRepos (1), HelmOps (0), Bundles (1), BundleDeployments (1), Secrets (1), ConfigMaps (1), Contents (1)\n"
+	if !strings.HasSuffix(buf.String(), wantSummary) {
+		t.Errorf("expected summary %q, got output:\n%s", wantSummary, buf.String())
 	}
 }

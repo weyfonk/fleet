@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	batchv1 "k8s.io/api/batch/v1"
@@ -142,12 +143,7 @@ func outputPrettyAll(w io.Writer, types []string, getTrees func(string) ([]*reso
 		fmt.Fprintln(w)
 	}
 
-	parts := make([]string, 0, len(types))
-	for _, workloadType := range types {
-		parts = append(parts, fmt.Sprintf("%s (%d)", workloadTypeTitle(workloadType), summary[workloadType]))
-	}
-
-	fmt.Fprintf(w, "Summary: %s\n", strings.Join(parts, ", "))
+	fmt.Fprintf(w, "Summary: %s\n", strings.Join(summaryParts(types, summary), ", "))
 
 	return nil
 }
@@ -161,16 +157,18 @@ func getPrettyMarker(trees []*resourceTree, idx int) string {
 }
 
 func countResourceTypes(tree *resourceTree, counts map[string]int, summary map[string]int, isRoot bool) {
-	switch strings.ToLower(tree.Kind) {
+	kind := strings.ToLower(tree.Kind)
+	switch kind {
 	case "gitrepo", "helmop":
-		counts[strings.ToLower(tree.Kind)]++
-		summary[strings.ToLower(tree.Kind)]++
+		counts[kind]++
 	case "bundle":
 		if isRoot { // avoid counting owned bundles as separate bundles; still count them for the summary.
-			counts[strings.ToLower(tree.Kind)]++
+			counts[kind]++
 		}
+	}
 
-		summary[strings.ToLower(tree.Kind)]++
+	if kind != "" {
+		summary[kind]++
 	}
 
 	for _, c := range tree.Children {
@@ -182,16 +180,75 @@ func countResourceTypes(tree *resourceTree, counts map[string]int, summary map[s
 	}
 }
 
+func summaryParts(types []string, summary map[string]int) []string {
+	parts := make([]string, 0, len(summary))
+	seen := make(map[string]bool, len(summary))
+
+	appendKind := func(kind string) {
+		if seen[kind] {
+			return
+		}
+
+		seen[kind] = true
+		parts = append(parts, fmt.Sprintf("%s (%d)", resourceKindTitle(kind), summary[kind]))
+	}
+
+	for _, workloadType := range types {
+		appendKind(workloadType)
+	}
+
+	// Keep the summary in tree hierarchy order for the resource kinds Fleet
+	// creates or references below workloads.
+	for _, kind := range []string{"bundledeployment", "secret", "configmap", "content"} {
+		if summary[kind] == 0 {
+			continue
+		}
+
+		appendKind(kind)
+	}
+
+	var otherKinds []string
+	for kind := range summary {
+		if seen[kind] {
+			continue
+		}
+
+		otherKinds = append(otherKinds, kind)
+	}
+	sort.Strings(otherKinds)
+	for _, kind := range otherKinds {
+		appendKind(kind)
+	}
+
+	return parts
+}
+
 func workloadTypeTitle(workloadType string) string {
-	switch workloadType {
+	return resourceKindTitle(workloadType)
+}
+
+func resourceKindTitle(kind string) string {
+	switch strings.ToLower(kind) {
 	case "gitrepo":
 		return "GitRepos"
 	case "helmop":
 		return "HelmOps"
 	case "bundle":
 		return "Bundles"
+	case "bundledeployment":
+		return "BundleDeployments"
+	case "secret":
+		return "Secrets"
+	case "configmap":
+		return "ConfigMaps"
+	case "content":
+		return "Contents"
 	default:
-		return strings.ToUpper(workloadType[:1]) + workloadType[1:] + "s"
+		if kind == "" {
+			return ""
+		}
+
+		return strings.ToUpper(kind[:1]) + kind[1:] + "s"
 	}
 }
 
