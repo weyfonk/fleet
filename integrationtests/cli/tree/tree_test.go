@@ -51,21 +51,7 @@ var _ = Describe("Fleet CLI tree", func() {
 		return bundle
 	}
 
-	createClusterAndBundleDeployment := func(bundle *fleet.Bundle, clusterName, deploymentName string) *fleet.BundleDeployment {
-		cluster := &fleet.Cluster{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      clusterName,
-				Namespace: namespace,
-			},
-		}
-		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
-		DeferCleanup(func() {
-			_ = k8sClient.Delete(ctx, cluster)
-		})
-
-		cluster.Status.Namespace = namespace
-		Expect(k8sClient.Status().Update(ctx, cluster)).To(Succeed())
-
+	createBundleDeployment := func(bundle *fleet.Bundle, clusterName, deploymentName string) *fleet.BundleDeployment {
 		deployment := &fleet.BundleDeployment{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      deploymentName,
@@ -89,7 +75,26 @@ var _ = Describe("Fleet CLI tree", func() {
 			_ = k8sClient.Delete(ctx, deployment)
 			_ = k8sClient.Delete(ctx, content)
 		})
+
 		return deployment
+	}
+
+	createClusterAndBundleDeployment := func(bundle *fleet.Bundle, clusterName, deploymentName string) *fleet.BundleDeployment {
+		cluster := &fleet.Cluster{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      clusterName,
+				Namespace: namespace,
+			},
+		}
+		Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+		DeferCleanup(func() {
+			_ = k8sClient.Delete(ctx, cluster)
+		})
+
+		cluster.Status.Namespace = namespace
+		Expect(k8sClient.Status().Update(ctx, cluster)).To(Succeed())
+
+		return createBundleDeployment(bundle, clusterName, deploymentName)
 	}
 
 	BeforeEach(func() {
@@ -128,11 +133,14 @@ var _ = Describe("Fleet CLI tree", func() {
 	})
 
 	When("user bundles only is set", func() {
-		It("skips internal agent bundles not owned by a GitRepo or HelmOp", func() {
+		It("skips internal agent bundles", func() {
 			userBundle := createBundle("user-bundle", nil)
 			agentBundle := createBundle("agent-bundle", map[string]string{
 				fleet.InternalBundleLabel: "true",
 			})
+
+			createClusterAndBundleDeployment(userBundle, "cluster-1", "user-bundle-cluster-1")
+			// bundle deployment not needed for the agent bundle as we're only interested in bundle output.
 
 			buf, _, err := act([]string{"--type", "bundle", "--namespace", namespace, "--user-bundles-only"})
 			Expect(err).NotTo(HaveOccurred())
