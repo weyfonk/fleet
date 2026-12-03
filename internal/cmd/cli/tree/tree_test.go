@@ -497,7 +497,7 @@ func TestOutputPretty(t *testing.T) {
 				Namespace: "fleet-local",
 				Kind:      "bundle",
 				Children: []*resourceTree{
-					{Name: "my-bundle-local", Namespace: "cluster-ns", Kind: "bundledeployment"},
+					{Name: "my-bundle-local", Namespace: "cluster-ns", Kind: "bundledeployment", Cluster: "local"},
 					{Name: "my-non-namespaced-resource", Kind: "content"},
 				},
 			},
@@ -509,6 +509,7 @@ func TestOutputPretty(t *testing.T) {
 
 	want := "└ GitRepo fleet-local / my-gitrepo\n" +
 		"\t└ bundle fleet-local / my-bundle\n" +
+		"\t → For cluster local\n" +
 		"\t\t├ bundledeployment cluster-ns / my-bundle-local\n" +
 		"\t\t└ content my-non-namespaced-resource"
 	if buf.String() != want {

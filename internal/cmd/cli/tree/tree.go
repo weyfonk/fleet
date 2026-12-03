@@ -49,6 +49,7 @@ type resourceTree struct {
 	Kind      string `json:"kind"`
 	Source    string `json:"source,omitempty"` // (optional) for indicating which workload field references, or led to creation of, the resource.
 	Type      string `json:"type,omitempty"`   // for secrets
+	Cluster   string `json:"cluster,omitempty"`
 
 	Children []*resourceTree `json:"children,omitempty"` // empty if the node is a leaf.
 }
@@ -458,14 +459,18 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 			return resourceTree{}, fmt.Errorf("failed to get bundle deployment %s/%s: %w", b.Namespace, b.Name, err)
 		}
 
-		res.Children = append(
-			res.Children,
-			&resourceTree{
-				Name:      bd.Name,
-				Namespace: bd.Namespace,
-				Kind:      "bundledeployment",
-			},
-		)
+		rt := resourceTree{
+			Name:      bd.Name,
+			Namespace: bd.Namespace,
+			Kind:      "bundledeployment",
+		}
+
+		clusterLabel, hasClusterLabel := bd.Labels[fleet.ClusterAnnotation]
+		if hasClusterLabel {
+			rt.Cluster = clusterLabel
+		}
+
+		res.Children = append(res.Children, &rt)
 
 		// Check secrets owned by the BundleDeployment (e.g. Helm access secrets copied to the cluster
 		// namespace)
@@ -686,9 +691,14 @@ func outputPretty(w io.Writer, tree resourceTree, prefix, marker string) {
 			continue // should not happen
 		}
 
+		fmt.Fprintln(w)
+
+		if c.Kind == "bundledeployment" {
+			fmt.Fprintln(w, prefix, "→ For cluster", c.Cluster)
+		}
+
 		childMarker := getPrettyMarker(tree.Children, i)
 
-		fmt.Fprintln(w)
 		outputPretty(w, *c, "\t"+prefix, childMarker)
 	}
 }
