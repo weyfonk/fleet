@@ -477,7 +477,7 @@ func TestOutputPretty(t *testing.T) {
 }
 
 func TestOutputPrettyAll(t *testing.T) {
-	trees := map[string][]resourceTree{
+	trees := map[string][]*resourceTree{
 		"gitrepo": {
 			{
 				Name:      "gitrepo-a",
@@ -512,7 +512,7 @@ func TestOutputPrettyAll(t *testing.T) {
 	err := outputPrettyAll(
 		&buf,
 		[]string{"gitrepo", "helmop", "bundle"},
-		func(workloadType string) ([]resourceTree, error) {
+		func(workloadType string) ([]*resourceTree, error) {
 			return trees[workloadType], nil
 		},
 	)

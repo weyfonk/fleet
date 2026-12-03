@@ -77,7 +77,7 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 	}
 
 	if o.Pretty {
-		return outputPrettyAll(out, types, func(workloadType string) ([]resourceTree, error) {
+		return outputPrettyAll(out, types, func(workloadType string) ([]*resourceTree, error) {
 			return getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes)
 		})
 	}
@@ -97,8 +97,8 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 // outputPrettyAll prints one section per workload type, with a subtitle showing
 // how many resources of that type the trees contain, followed by a summary of
 // all counts.
-func outputPrettyAll(w io.Writer, types []string, getTrees func(string) ([]resourceTree, error)) error {
-	treesByType := make(map[string][]resourceTree, len(types))
+func outputPrettyAll(w io.Writer, types []string, getTrees func(string) ([]*resourceTree, error)) error {
+	treesByType := make(map[string][]*resourceTree, len(types))
 	for _, workloadType := range types {
 		trees, err := getTrees(workloadType)
 		if err != nil {
@@ -112,7 +112,7 @@ func outputPrettyAll(w io.Writer, types []string, getTrees func(string) ([]resou
 	summary := make(map[string]int, len(types))
 	for _, trees := range treesByType {
 		for i := range trees {
-			countResourceTypes(&trees[i], counts, summary, true)
+			countResourceTypes(trees[i], counts, summary, true)
 		}
 	}
 
@@ -131,12 +131,9 @@ func outputPrettyAll(w io.Writer, types []string, getTrees func(string) ([]resou
 		fmt.Fprintf(w, "%s (%d)\n", workloadTypeTitle(workloadType), counts[workloadType])
 
 		for i, t := range trees {
-			marker := "├ "
-			if i == len(trees)-1 {
-				marker = "└ "
-			}
+			marker := getPrettyMarker(trees, i)
 
-			outputPretty(w, t, "", marker)
+			outputPretty(w, *t, "", marker)
 			fmt.Fprintln(w)
 		}
 	}
@@ -153,6 +150,14 @@ func outputPrettyAll(w io.Writer, types []string, getTrees func(string) ([]resou
 	fmt.Fprintf(w, "Summary: %s\n", strings.Join(parts, ", "))
 
 	return nil
+}
+
+func getPrettyMarker(trees []*resourceTree, idx int) string {
+	if idx == len(trees)-1 {
+		return "└ "
+	}
+
+	return "├ "
 }
 
 func countResourceTypes(tree *resourceTree, counts map[string]int, summary map[string]int, isRoot bool) {
@@ -200,7 +205,7 @@ func getTrees(
 	d dynamic.Interface,
 	workloadType, namespace, name string,
 	allTypes bool,
-) ([]resourceTree, error) {
+) ([]*resourceTree, error) {
 	rID := schema.GroupVersionResource{
 		Group:    "fleet.cattle.io",
 		Version:  "v1alpha1",
@@ -261,7 +266,7 @@ func getTrees(
 		}
 	}
 
-	trees := make([]resourceTree, 0, len(resources))
+	trees := make([]*resourceTree, 0, len(resources))
 
 	for i := range resources {
 		obj := &resources[i]
@@ -281,7 +286,7 @@ func getTrees(
 			)
 		}
 
-		trees = append(trees, tree)
+		trees = append(trees, &tree)
 	}
 
 	return trees, nil
@@ -565,9 +570,13 @@ func output(w io.Writer, tree resourceTree, prefix string) {
 	}
 }
 
-func outputAll(w io.Writer, trees []resourceTree, prefix string) {
+func outputAll(w io.Writer, trees []*resourceTree, prefix string) {
 	for _, tree := range trees {
-		output(w, tree, prefix)
+		if tree == nil {
+			continue // should not happen
+		}
+
+		output(w, *tree, prefix)
 	}
 }
 
@@ -579,10 +588,7 @@ func outputPretty(w io.Writer, tree resourceTree, prefix, marker string) {
 			continue // should not happen
 		}
 
-		childMarker := "├ "
-		if i == len(tree.Children)-1 {
-			childMarker = "└ "
-		}
+		childMarker := getPrettyMarker(tree.Children, i)
 
 		fmt.Fprintln(w)
 		outputPretty(w, *c, "\t"+prefix, childMarker)
