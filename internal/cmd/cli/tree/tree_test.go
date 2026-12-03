@@ -235,19 +235,21 @@ func TestGetDeps_OwnedResources(t *testing.T) {
 								Name:      bundleDepName,
 								Namespace: clusterNamespace,
 								Kind:      "bundledeployment",
-							},
-							{
-								Name:      secretName,
-								Namespace: clusterNamespace,
-								Kind:      "secret",
-								Type:      string(tt.secretType),
-								Source:    "DownstreamResources",
-							},
-							{
-								Name:      cmName,
-								Namespace: clusterNamespace,
-								Kind:      "configmap",
-								Source:    "DownstreamResources",
+								Children: []*resourceTree{
+									{
+										Name:      secretName,
+										Namespace: clusterNamespace,
+										Kind:      "secret",
+										Type:      string(tt.secretType),
+										Source:    "DownstreamResources",
+									},
+									{
+										Name:      cmName,
+										Namespace: clusterNamespace,
+										Kind:      "configmap",
+										Source:    "DownstreamResources",
+									},
+								},
 							},
 						},
 					},
@@ -263,8 +265,8 @@ func TestGetDeps_OwnedResources(t *testing.T) {
 				"%s %s / %s\n"+
 					"\tbundle %s / %s\n"+
 					"\t\tbundledeployment %s / %s\n"+
-					"\t\tsecret[%s] %s / %s (from: DownstreamResources)\n"+
-					"\t\tconfigmap %s / %s (from: DownstreamResources)\n",
+					"\t\t\tsecret[%s] %s / %s (from: DownstreamResources)\n"+
+					"\t\t\tconfigmap %s / %s (from: DownstreamResources)\n",
 				tt.kind, workloadNamespace, workloadName,
 				workloadNamespace, bundleName,
 				clusterNamespace, bundleDepName,
@@ -467,8 +469,14 @@ func TestOutput(t *testing.T) {
 				Namespace: "fleet-local",
 				Kind:      "bundle",
 				Children: []*resourceTree{
-					{Name: "my-bundle-local", Namespace: "cluster-ns", Kind: "bundledeployment"},
-					{Name: "my-non-namespaced-resource", Kind: "content"},
+					{
+						Name:      "my-bundle-local",
+						Namespace: "cluster-ns",
+						Kind:      "bundledeployment",
+						Children: []*resourceTree{
+							{Name: "my-non-namespaced-resource", Kind: "content"},
+						},
+					},
 				},
 			},
 		},
@@ -480,7 +488,7 @@ func TestOutput(t *testing.T) {
 	want := "GitRepo fleet-local / my-gitrepo\n" +
 		"\tbundle fleet-local / my-bundle\n" +
 		"\t\tbundledeployment cluster-ns / my-bundle-local\n" +
-		"\t\tcontent my-non-namespaced-resource\n"
+		"\t\t\tcontent my-non-namespaced-resource\n"
 	if buf.String() != want {
 		t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), want)
 	}
@@ -497,8 +505,15 @@ func TestOutputPretty(t *testing.T) {
 				Namespace: "fleet-local",
 				Kind:      "bundle",
 				Children: []*resourceTree{
-					{Name: "my-bundle-local", Namespace: "cluster-ns", Kind: "bundledeployment", Cluster: "local"},
-					{Name: "my-non-namespaced-resource", Kind: "content"},
+					{
+						Name:      "my-bundle-local",
+						Namespace: "cluster-ns",
+						Kind:      "bundledeployment",
+						Cluster:   "local",
+						Children: []*resourceTree{
+							{Name: "my-non-namespaced-resource", Kind: "content"},
+						},
+					},
 				},
 			},
 		},
@@ -510,8 +525,8 @@ func TestOutputPretty(t *testing.T) {
 	want := "└ GitRepo fleet-local / my-gitrepo\n" +
 		"\t└ bundle fleet-local / my-bundle\n" +
 		"\t → For cluster local\n" +
-		"\t\t├ bundledeployment cluster-ns / my-bundle-local\n" +
-		"\t\t└ content my-non-namespaced-resource"
+		"\t\t└ bundledeployment cluster-ns / my-bundle-local\n" +
+		"\t\t\t└ content my-non-namespaced-resource"
 	if buf.String() != want {
 		t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), want)
 	}
@@ -639,8 +654,14 @@ func TestOutputJSON(t *testing.T) {
 					Namespace: "fleet-local",
 					Kind:      "bundle",
 					Children: []*resourceTree{
-						{Name: "my-bundle-local", Namespace: "cluster-ns", Kind: "bundledeployment"},
-						{Name: "my-non-namespaced-resource", Kind: "content"},
+						{
+							Name:      "my-bundle-local",
+							Namespace: "cluster-ns",
+							Kind:      "bundledeployment",
+							Children: []*resourceTree{
+								{Name: "my-non-namespaced-resource", Kind: "content"},
+							},
+						},
 					},
 				},
 			},

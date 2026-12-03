@@ -500,8 +500,8 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 					continue
 				}
 
-				res.Children = append(
-					res.Children,
+				rt.Children = append(
+					rt.Children,
 					&resourceTree{
 						Name:      s.Name,
 						Namespace: s.Namespace,
@@ -519,7 +519,7 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 
 			if lowerKind == "secret" {
 				//already handled through secrets above; add downstream resources marker if applicable.
-				for _, c := range res.Children {
+				for _, c := range rt.Children {
 					if c.Kind != "secret" {
 						continue
 					}
@@ -552,8 +552,8 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 				return resourceTree{}, fmt.Errorf("failed to get %s %s/%s: %w", dr.Kind, bd.Namespace, dr.Name, err)
 			}
 
-			res.Children = append(
-				res.Children,
+			rt.Children = append(
+				rt.Children,
 				&resourceTree{
 					Name:      dr.Name,
 					Namespace: bd.Namespace,
@@ -574,7 +574,6 @@ func getBundleDeps(ctx context.Context, c client.Client, d dynamic.Interface, ob
 
 		res.Children = append(res.Children, &resourceTree{Name: content.Name, Namespace: "", Kind: "content"})
 	}
-	// TODO add secrets
 
 	return res, nil
 }
