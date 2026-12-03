@@ -445,3 +445,95 @@ func TestOutput(t *testing.T) {
 		t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), want)
 	}
 }
+
+func TestOutputPretty(t *testing.T) {
+	tree := resourceTree{
+		Name:      "my-gitrepo",
+		Namespace: "fleet-local",
+		Kind:      "GitRepo",
+		Children: []*resourceTree{
+			{
+				Name:      "my-bundle",
+				Namespace: "fleet-local",
+				Kind:      "bundle",
+				Children: []*resourceTree{
+					{Name: "my-bundle-local", Namespace: "cluster-ns", Kind: "bundledeployment"},
+					{Name: "my-non-namespaced-resource", Kind: "content"},
+				},
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	outputPretty(&buf, tree, "", "└ ")
+
+	want := "└ GitRepo fleet-local / my-gitrepo\n" +
+		"\t└ bundle fleet-local / my-bundle\n" +
+		"\t\t├ bundledeployment cluster-ns / my-bundle-local\n" +
+		"\t\t└ content my-non-namespaced-resource"
+	if buf.String() != want {
+		t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), want)
+	}
+}
+
+func TestOutputPrettyAll(t *testing.T) {
+	trees := map[string][]resourceTree{
+		"gitrepo": {
+			{
+				Name:      "gitrepo-a",
+				Namespace: "fleet-local",
+				Kind:      "GitRepo",
+				Children: []*resourceTree{
+					{Name: "gitrepo-a-bundle", Namespace: "fleet-local", Kind: "bundle"},
+				},
+			},
+			{
+				Name:      "gitrepo-b",
+				Namespace: "fleet-local",
+				Kind:      "GitRepo",
+				Children: []*resourceTree{
+					{Name: "gitrepo-b-bundle", Namespace: "fleet-local", Kind: "bundle"},
+				},
+			},
+		},
+		"helmop": {
+			{
+				Name:      "helmop-a",
+				Namespace: "fleet-local",
+				Kind:      "HelmOp",
+			},
+		},
+		"bundle": {
+			{Name: "standalone-bundle", Namespace: "fleet-local", Kind: "bundle"},
+		},
+	}
+
+	var buf bytes.Buffer
+	err := outputPrettyAll(
+		&buf,
+		[]string{"gitrepo", "helmop", "bundle"},
+		func(workloadType string) ([]resourceTree, error) {
+			return trees[workloadType], nil
+		},
+	)
+	if err != nil {
+		t.Fatalf("outputPrettyAll failed: %v", err)
+	}
+
+	want := "GitRepos (2)\n" +
+		"├ GitRepo fleet-local / gitrepo-a\n" +
+		"\t└ bundle fleet-local / gitrepo-a-bundle\n" +
+		"└ GitRepo fleet-local / gitrepo-b\n" +
+		"\t└ bundle fleet-local / gitrepo-b-bundle\n" +
+		"\n" +
+		"HelmOps (1)\n" +
+		"└ HelmOp fleet-local / helmop-a\n" +
+		"\n" +
+		"Bundles (1)\n" +
+		"└ bundle fleet-local / standalone-bundle\n" +
+		"\n" +
+		"Summary: GitRepos (2), HelmOps (1), Bundles (3)\n"
+	if buf.String() != want {
+		t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), want)
+	}
+}

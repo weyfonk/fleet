@@ -39,6 +39,18 @@ func TestTree_InvalidParameters(t *testing.T) {
 	}
 }
 
+func TestTree_PrettyFlag(t *testing.T) {
+	cmd := cli.NewTree()
+	if err := cmd.ParseFlags([]string{"--pretty"}); err != nil {
+		t.Fatalf("failed to parse flags: %v", err)
+	}
+
+	got := cmd.Flag("pretty").Value.String()
+	if got != "true" {
+		t.Errorf("expected pretty %q, got %q", "true", got)
+	}
+}
+
 func TestTree_NamespaceFlag(t *testing.T) {
 	tests := []struct {
 		name string

@@ -52,7 +52,8 @@ Examples:
 
 type WorkloadResourceTree struct {
 	FleetClient
-	Type string `usage:"Type of the workload to look for. Possible values: bundle,gitrepo,helmop. If omitted, all types are listed." short:"t"`
+	Type   string `usage:"Type of the workload to look for. Possible values: bundle,gitrepo,helmop. If omitted, all types are listed." short:"t"`
+	Pretty bool   `usage:"Display the tree with box-drawing characters, per-type counts and a summary." short:"p"`
 	// Namespace is inherited from root flags
 }
 
@@ -67,7 +68,6 @@ func (*WorkloadResourceTree) Customize(cmd *cobra.Command) {
 }
 
 // XXX: output in different formats? JSON?
-// XXX: summary? e.g. X resources, with count by kind
 
 func (t *WorkloadResourceTree) PersistentPre(_ *cobra.Command, _ []string) error {
 	if err := t.SetupDebug(); err != nil {
@@ -105,6 +105,7 @@ func (t *WorkloadResourceTree) Run(cmd *cobra.Command, args []string) error {
 		Name:         name,
 		Namespace:    t.Namespace,
 		WorkloadType: t.Type,
+		Pretty:       t.Pretty,
 		Out:          cmd.OutOrStdout(),
 	}
 

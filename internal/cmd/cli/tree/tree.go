@@ -35,6 +35,7 @@ type Options struct {
 	Name         string
 	Namespace    string
 	WorkloadType string
+	Pretty       bool
 	Out          io.Writer
 }
 
@@ -75,18 +76,118 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 		out = os.Stdout
 	}
 
+	if o.Pretty {
+		return outputPrettyAll(out, types, func(workloadType string) ([]resourceTree, error) {
+			return getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes)
+		})
+	}
+
 	for _, workloadType := range types {
 		trees, err := getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes)
 		if err != nil {
 			return err
 		}
 
-		for _, t := range trees {
-			output(out, t, "")
-		}
+		outputAll(out, trees, "")
 	}
 
 	return nil
+}
+
+// outputPrettyAll prints one section per workload type, with a subtitle showing
+// how many resources of that type the trees contain, followed by a summary of
+// all counts.
+func outputPrettyAll(w io.Writer, types []string, getTrees func(string) ([]resourceTree, error)) error {
+	treesByType := make(map[string][]resourceTree, len(types))
+	for _, workloadType := range types {
+		trees, err := getTrees(workloadType)
+		if err != nil {
+			return err
+		}
+
+		treesByType[workloadType] = trees
+	}
+
+	counts := make(map[string]int, len(types))
+	summary := make(map[string]int, len(types))
+	for _, trees := range treesByType {
+		for i := range trees {
+			countResourceTypes(&trees[i], counts, summary, true)
+		}
+	}
+
+	printedSection := false
+	for _, workloadType := range types {
+		trees := treesByType[workloadType]
+		if len(trees) == 0 {
+			continue
+		}
+
+		if printedSection {
+			fmt.Fprintln(w)
+		}
+		printedSection = true
+
+		fmt.Fprintf(w, "%s (%d)\n", workloadTypeTitle(workloadType), counts[workloadType])
+
+		for i, t := range trees {
+			marker := "├ "
+			if i == len(trees)-1 {
+				marker = "└ "
+			}
+
+			outputPretty(w, t, "", marker)
+			fmt.Fprintln(w)
+		}
+	}
+
+	if printedSection {
+		fmt.Fprintln(w)
+	}
+
+	parts := make([]string, 0, len(types))
+	for _, workloadType := range types {
+		parts = append(parts, fmt.Sprintf("%s (%d)", workloadTypeTitle(workloadType), summary[workloadType]))
+	}
+
+	fmt.Fprintf(w, "Summary: %s\n", strings.Join(parts, ", "))
+
+	return nil
+}
+
+func countResourceTypes(tree *resourceTree, counts map[string]int, summary map[string]int, isRoot bool) {
+	switch strings.ToLower(tree.Kind) {
+	case "gitrepo", "helmop":
+		counts[strings.ToLower(tree.Kind)]++
+		summary[strings.ToLower(tree.Kind)]++
+	case "bundle":
+		if isRoot { // avoid counting owned bundles as separate bundles; still count them for the summary.
+			counts[strings.ToLower(tree.Kind)]++
+		}
+
+		summary[strings.ToLower(tree.Kind)]++
+	}
+
+	for _, c := range tree.Children {
+		if c == nil {
+			continue
+		}
+
+		countResourceTypes(c, counts, summary, false)
+	}
+}
+
+func workloadTypeTitle(workloadType string) string {
+	switch workloadType {
+	case "gitrepo":
+		return "GitRepos"
+	case "helmop":
+		return "HelmOps"
+	case "bundle":
+		return "Bundles"
+	default:
+		return strings.ToUpper(workloadType[:1]) + workloadType[1:] + "s"
+	}
 }
 
 // getTrees returns the dependency trees for the named workload, or for every
@@ -429,7 +530,7 @@ func getDeps(ctx context.Context, c client.Client, d dynamic.Interface, obj *uns
 	return deps, nil
 }
 
-func output(w io.Writer, tree resourceTree, prefix string) {
+func formatTreeLabel(tree resourceTree) string {
 	if tree.Namespace != "" {
 		typeStr := ""
 		if tree.Type != "" {
@@ -440,10 +541,15 @@ func output(w io.Writer, tree resourceTree, prefix string) {
 		if tree.Source != "" {
 			sourceStr = fmt.Sprintf(" (from: %s)", tree.Source)
 		}
-		fmt.Fprintf(w, "%s%s%s %s / %s%s", prefix, tree.Kind, typeStr, tree.Namespace, tree.Name, sourceStr)
-	} else {
-		fmt.Fprintf(w, "%s%s %s", prefix, tree.Kind, tree.Name)
+
+		return fmt.Sprintf("%s%s %s / %s%s", tree.Kind, typeStr, tree.Namespace, tree.Name, sourceStr)
 	}
+
+	return fmt.Sprintf("%s %s", tree.Kind, tree.Name)
+}
+
+func output(w io.Writer, tree resourceTree, prefix string) {
+	fmt.Fprintf(w, "%s%s", prefix, formatTreeLabel(tree))
 
 	for _, c := range tree.Children {
 		if c == nil {
@@ -456,5 +562,29 @@ func output(w io.Writer, tree resourceTree, prefix string) {
 
 	if prefix == "" {
 		fmt.Fprintln(w)
+	}
+}
+
+func outputAll(w io.Writer, trees []resourceTree, prefix string) {
+	for _, tree := range trees {
+		output(w, tree, prefix)
+	}
+}
+
+func outputPretty(w io.Writer, tree resourceTree, prefix, marker string) {
+	fmt.Fprintf(w, "%s%s%s", prefix, marker, formatTreeLabel(tree))
+
+	for i, c := range tree.Children {
+		if c == nil {
+			continue // should not happen
+		}
+
+		childMarker := "├ "
+		if i == len(tree.Children)-1 {
+			childMarker = "└ "
+		}
+
+		fmt.Fprintln(w)
+		outputPretty(w, *c, "\t"+prefix, childMarker)
 	}
 }
