@@ -34,12 +34,13 @@ var (
 )
 
 type Options struct {
-	Name         string
-	Namespace    string
-	WorkloadType string
-	Pretty       bool
-	JSON         bool
-	Out          io.Writer
+	Name            string
+	Namespace       string
+	WorkloadType    string
+	Pretty          bool
+	JSON            bool
+	UserBundlesOnly bool
+	Out             io.Writer
 }
 
 type resourceTree struct {
@@ -82,7 +83,7 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 	if o.JSON {
 		trees := make([]*resourceTree, 0)
 		for _, workloadType := range types {
-			typeTrees, err := getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes)
+			typeTrees, err := getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes, o.UserBundlesOnly)
 			if err != nil {
 				return err
 			}
@@ -95,12 +96,12 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 
 	if o.Pretty {
 		return outputPrettyAll(out, types, func(workloadType string) ([]*resourceTree, error) {
-			return getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes)
+			return getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes, o.UserBundlesOnly)
 		})
 	}
 
 	for _, workloadType := range types {
-		trees, err := getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes)
+		trees, err := getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes, o.UserBundlesOnly)
 		if err != nil {
 			return err
 		}
@@ -279,12 +280,15 @@ func resourceKindTitle(kind string) string {
 // workload of the given type when no name is provided. An empty namespace
 // searches across all namespaces. In all-types mode, bundles owned by a GitRepo
 // or HelmOp are skipped, as their owner already is listed as a root resource.
+// When userBundlesOnly is set, Fleet's internal agent bundles are skipped unless
+// they are owned by a GitRepo or HelmOp.
 func getTrees(
 	ctx context.Context,
 	c client.Client,
 	d dynamic.Interface,
 	workloadType, namespace, name string,
 	allTypes bool,
+	userBundlesOnly bool,
 ) ([]*resourceTree, error) {
 	rID := schema.GroupVersionResource{
 		Group:    "fleet.cattle.io",
@@ -351,8 +355,14 @@ func getTrees(
 	for i := range resources {
 		obj := &resources[i]
 
-		if allTypes && workloadType == "bundle" && isOwnedBundle(obj) {
-			continue
+		if workloadType == "bundle" {
+			if allTypes && isOwnedBundle(obj) {
+				continue
+			}
+
+			if userBundlesOnly && !isUserBundle(obj) {
+				continue
+			}
 		}
 
 		tree, err := getDeps(ctx, c, d, obj)
@@ -378,6 +388,14 @@ func isOwnedBundle(obj *unstructured.Unstructured) bool {
 	labels := obj.GetLabels()
 
 	return labels[fleet.RepoLabel] != "" || labels[fleet.HelmOpLabel] != ""
+}
+
+// isUserBundle reports whether the bundle derives from user content, as opposed
+// to a Fleet-internal bundle such as the agent bundle.
+func isUserBundle(obj *unstructured.Unstructured) bool {
+	labels := obj.GetLabels()
+
+	return labels[fleet.InternalBundleLabel] != "true"
 }
 
 func createClient(cfg *rest.Config, scheme *runtime.Scheme) (client.Client, error) {

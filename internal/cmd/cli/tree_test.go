@@ -85,6 +85,32 @@ func TestTree_JSONFlag(t *testing.T) {
 	}
 }
 
+func TestTree_UserBundlesOnlyFlag(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{name: "uses long flag", args: []string{"--user-bundles-only"}, want: "true"},
+		{name: "uses shorthand flag", args: []string{"-u"}, want: "true"},
+		{name: "defaults to false", want: "false"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cmd := cli.NewTree()
+			if err := cmd.ParseFlags(tt.args); err != nil {
+				t.Fatalf("failed to parse flags: %v", err)
+			}
+
+			got := cmd.Flag("user-bundles-only").Value.String()
+			if got != tt.want {
+				t.Errorf("expected user-bundles-only %q, got %q", tt.want, got)
+			}
+		})
+	}
+}
+
 func TestTree_NamespaceFlag(t *testing.T) {
 	tests := []struct {
 		name string

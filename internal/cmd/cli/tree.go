@@ -42,7 +42,10 @@ Examples:
   fleet tree -n my-namespace
 
   # Show trees from all workloads in all namespaces
-  fleet tree`,
+  fleet tree
+
+  # Show trees from user bundles only, skipping Fleet's internal agent bundles
+  fleet tree --type bundle --user-bundles-only -n my-namespace`,
 	})
 	cmd.SetOut(os.Stdout)
 
@@ -52,9 +55,10 @@ Examples:
 
 type WorkloadResourceTree struct {
 	FleetClient
-	Type   string `usage:"Type of the workload to look for. Possible values: bundle,gitrepo,helmop. If omitted, all types are listed." short:"t"`
-	Pretty bool   `usage:"Display the tree with box-drawing characters, per-type counts and a summary." short:"p"`
-	JSON   bool   `usage:"Output resource trees as JSON. This is also enabled when FLEET_JSON_OUTPUT is set." short:"j"`
+	Type            string `usage:"Type of the workload to look for. Possible values: bundle,gitrepo,helmop. If omitted, all types are listed." short:"t"`
+	Pretty          bool   `usage:"Display the tree with box-drawing characters, per-type counts and a summary." short:"p"`
+	JSON            bool   `usage:"Output resource trees as JSON. This is also enabled when FLEET_JSON_OUTPUT is set." short:"j"`
+	UserBundlesOnly bool   `usage:"Skip Fleet's internal agent bundles, which are not owned by any GitRepo or HelmOp." short:"u"`
 	// Namespace is inherited from root flags
 }
 
@@ -112,12 +116,13 @@ func (t *WorkloadResourceTree) Run(cmd *cobra.Command, args []string) error {
 	}
 
 	options := tree.Options{
-		Name:         name,
-		Namespace:    t.Namespace,
-		WorkloadType: t.Type,
-		Pretty:       t.Pretty,
-		JSON:         t.JSON || jsonOutputFromEnv(),
-		Out:          cmd.OutOrStdout(),
+		Name:            name,
+		Namespace:       t.Namespace,
+		WorkloadType:    t.Type,
+		Pretty:          t.Pretty,
+		JSON:            t.JSON || jsonOutputFromEnv(),
+		UserBundlesOnly: t.UserBundlesOnly,
+		Out:             cmd.OutOrStdout(),
 	}
 
 	return tree.Create(ctx, cfg, options)

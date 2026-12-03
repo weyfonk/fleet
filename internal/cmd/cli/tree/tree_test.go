@@ -301,11 +301,12 @@ func TestGetTrees(t *testing.T) {
 		newBundle("my-namespace", "gitrepo-a-bundle", map[string]string{v1alpha1.RepoLabel: "gitrepo-a"}),
 		newBundle("my-namespace", "helmop-a-bundle", map[string]string{v1alpha1.HelmOpLabel: "helmop-a"}),
 		newBundle("my-namespace", "standalone-bundle", nil),
+		newBundle("my-namespace", "agent-bundle", map[string]string{v1alpha1.InternalBundleLabel: "true"}),
 	)
 	c := fake.NewClientBuilder().WithScheme(scheme).Build()
 
 	t.Run("returns a single named workload", func(t *testing.T) {
-		got, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "gitrepo-a", false)
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "gitrepo-a", false, false)
 		if err != nil {
 			t.Fatalf("getTrees failed: %v", err)
 		}
@@ -316,7 +317,7 @@ func TestGetTrees(t *testing.T) {
 	})
 
 	t.Run("lists every workload of the type in the namespace when no name is given", func(t *testing.T) {
-		got, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "", false)
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "", false, false)
 		if err != nil {
 			t.Fatalf("getTrees failed: %v", err)
 		}
@@ -332,7 +333,7 @@ func TestGetTrees(t *testing.T) {
 	})
 
 	t.Run("lists workloads across all namespaces when no namespace is given", func(t *testing.T) {
-		got, err := getTrees(context.Background(), c, d, "gitrepo", "", "", false)
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "", "", false, false)
 		if err != nil {
 			t.Fatalf("getTrees failed: %v", err)
 		}
@@ -351,7 +352,7 @@ func TestGetTrees(t *testing.T) {
 	})
 
 	t.Run("returns a named workload across all namespaces", func(t *testing.T) {
-		got, err := getTrees(context.Background(), c, d, "gitrepo", "", "gitrepo-c", false)
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "", "gitrepo-c", false, false)
 		if err != nil {
 			t.Fatalf("getTrees failed: %v", err)
 		}
@@ -362,21 +363,21 @@ func TestGetTrees(t *testing.T) {
 	})
 
 	t.Run("returns an error for a missing named workload across all namespaces", func(t *testing.T) {
-		_, err := getTrees(context.Background(), c, d, "gitrepo", "", "missing", false)
+		_, err := getTrees(context.Background(), c, d, "gitrepo", "", "missing", false, false)
 		if err == nil {
 			t.Fatal("expected an error, got nil")
 		}
 	})
 
 	t.Run("returns an error for a missing named workload with an explicit type", func(t *testing.T) {
-		_, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "missing", false)
+		_, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "missing", false, false)
 		if err == nil {
 			t.Fatal("expected an error, got nil")
 		}
 	})
 
 	t.Run("skips a missing named workload when all types are listed", func(t *testing.T) {
-		got, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "missing", true)
+		got, err := getTrees(context.Background(), c, d, "gitrepo", "my-namespace", "missing", true, false)
 		if err != nil {
 			t.Fatalf("getTrees failed: %v", err)
 		}
@@ -387,26 +388,63 @@ func TestGetTrees(t *testing.T) {
 	})
 
 	t.Run("skips bundles owned by GitRepos or HelmOps when all types are listed", func(t *testing.T) {
-		got, err := getTrees(context.Background(), c, d, "bundle", "my-namespace", "", true)
+		got, err := getTrees(context.Background(), c, d, "bundle", "my-namespace", "", true, false)
 		if err != nil {
 			t.Fatalf("getTrees failed: %v", err)
 		}
 
-		if len(got) != 1 || got[0].Name != "standalone-bundle" {
-			t.Errorf("expected only standalone-bundle, got %#v", got)
+		if len(got) != 2 ||
+			!contains(treeNames(got), "standalone-bundle") ||
+			!contains(treeNames(got), "agent-bundle") {
+			t.Errorf("expected standalone-bundle and agent-bundle, got %#v", got)
 		}
 	})
 
 	t.Run("does not skip owned bundles when the bundle type is explicit", func(t *testing.T) {
-		got, err := getTrees(context.Background(), c, d, "bundle", "my-namespace", "", false)
+		got, err := getTrees(context.Background(), c, d, "bundle", "my-namespace", "", false, false)
 		if err != nil {
 			t.Fatalf("getTrees failed: %v", err)
 		}
 
-		if len(got) != 3 {
-			t.Errorf("expected 3 bundles, got %#v", got)
+		if len(got) != 4 {
+			t.Errorf("expected 4 bundles, got %#v", got)
 		}
 	})
+
+	t.Run("skips internal agent bundles when user bundles only is set", func(t *testing.T) {
+		got, err := getTrees(context.Background(), c, d, "bundle", "my-namespace", "", false, true)
+		if err != nil {
+			t.Fatalf("getTrees failed: %v", err)
+		}
+
+		names := treeNames(got)
+		if contains(names, "agent-bundle") {
+			t.Errorf("expected internal agent bundle to be skipped, got %v", names)
+		}
+		if len(names) != 3 {
+			t.Errorf("expected 3 bundles, got %v", names)
+		}
+	})
+
+	t.Run("skips a named internal agent bundle when user bundles only is set", func(t *testing.T) {
+		got, err := getTrees(context.Background(), c, d, "bundle", "my-namespace", "agent-bundle", false, true)
+		if err != nil {
+			t.Fatalf("getTrees failed: %v", err)
+		}
+
+		if len(got) != 0 {
+			t.Errorf("expected no trees, got %#v", got)
+		}
+	})
+}
+
+func treeNames(trees []*resourceTree) []string {
+	names := make([]string, 0, len(trees))
+	for i := range trees {
+		names = append(names, trees[i].Name)
+	}
+
+	return names
 }
 
 func contains(values []string, value string) bool {

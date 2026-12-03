@@ -127,6 +127,22 @@ var _ = Describe("Fleet CLI tree", func() {
 		})
 	})
 
+	When("user bundles only is set", func() {
+		It("skips internal agent bundles not owned by a GitRepo or HelmOp", func() {
+			userBundle := createBundle("user-bundle", nil)
+			agentBundle := createBundle("agent-bundle", map[string]string{
+				fleet.InternalBundleLabel: "true",
+			})
+
+			buf, _, err := act([]string{"--type", "bundle", "--namespace", namespace, "--user-bundles-only"})
+			Expect(err).NotTo(HaveOccurred())
+
+			output := strings.Split(string(buf.Contents()), "\n")
+			Expect(output).To(ContainElement("bundle " + namespace + " / " + userBundle.Name))
+			Expect(output).NotTo(ContainElement("bundle " + namespace + " / " + agentBundle.Name))
+		})
+	})
+
 	When("no workload name is provided", func() {
 		It("prints the tree of every workload of the given type in the namespace", func() {
 			gitRepoA := &fleet.GitRepo{
