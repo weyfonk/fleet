@@ -3,6 +3,7 @@ package tree
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -584,5 +585,50 @@ func TestOutputPrettyAllSummaryIncludesNestedResources(t *testing.T) {
 	wantSummary := "Summary: GitRepos (1), HelmOps (0), Bundles (1), BundleDeployments (1), Secrets (1), ConfigMaps (1), Contents (1)\n"
 	if !strings.HasSuffix(buf.String(), wantSummary) {
 		t.Errorf("expected summary %q, got output:\n%s", wantSummary, buf.String())
+	}
+}
+
+func TestOutputJSON(t *testing.T) {
+	trees := []*resourceTree{
+		{
+			Name:      "my-gitrepo",
+			Namespace: "fleet-local",
+			Kind:      "GitRepo",
+			Children: []*resourceTree{
+				{
+					Name:      "my-bundle",
+					Namespace: "fleet-local",
+					Kind:      "bundle",
+					Children: []*resourceTree{
+						{Name: "my-bundle-local", Namespace: "cluster-ns", Kind: "bundledeployment"},
+						{Name: "my-non-namespaced-resource", Kind: "content"},
+					},
+				},
+			},
+		},
+	}
+
+	var buf bytes.Buffer
+	if err := outputJSON(&buf, trees); err != nil {
+		t.Fatalf("outputJSON failed: %v", err)
+	}
+
+	output := buf.String()
+	for _, unwanted := range []string{"Summary:", "GitRepos (", "Bundles ("} {
+		if strings.Contains(output, unwanted) {
+			t.Errorf("expected JSON output not to contain %q, got:\n%s", unwanted, output)
+		}
+	}
+
+	var got []*resourceTree
+	if err := json.Unmarshal(buf.Bytes(), &got); err != nil {
+		t.Fatalf("failed to unmarshal output: %v", err)
+	}
+	if !reflect.DeepEqual(got, trees) {
+		t.Errorf("unexpected trees:\n%#v\nwant:\n%#v", got, trees)
+	}
+
+	if !strings.Contains(output, `"kind": "GitRepo"`) {
+		t.Errorf("expected lower-case JSON field names, got:\n%s", output)
 	}
 }

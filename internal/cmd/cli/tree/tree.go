@@ -2,6 +2,7 @@ package tree
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -37,17 +38,18 @@ type Options struct {
 	Namespace    string
 	WorkloadType string
 	Pretty       bool
+	JSON         bool
 	Out          io.Writer
 }
 
 type resourceTree struct {
-	Name      string
-	Namespace string
-	Kind      string
-	Source    string // (optional) for indicating which workload field references, or led to creation of, the resource.
-	Type      string // for secrets
+	Name      string `json:"name"`
+	Namespace string `json:"namespace,omitempty"`
+	Kind      string `json:"kind"`
+	Source    string `json:"source,omitempty"` // (optional) for indicating which workload field references, or led to creation of, the resource.
+	Type      string `json:"type,omitempty"`   // for secrets
 
-	Children []*resourceTree // empty if the node is a leaf.
+	Children []*resourceTree `json:"children,omitempty"` // empty if the node is a leaf.
 }
 
 func Create(ctx context.Context, cfg *rest.Config, o Options) error {
@@ -77,6 +79,20 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 		out = os.Stdout
 	}
 
+	if o.JSON {
+		trees := make([]*resourceTree, 0)
+		for _, workloadType := range types {
+			typeTrees, err := getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes)
+			if err != nil {
+				return err
+			}
+
+			trees = append(trees, typeTrees...)
+		}
+
+		return outputJSON(out, trees)
+	}
+
 	if o.Pretty {
 		return outputPrettyAll(out, types, func(workloadType string) ([]*resourceTree, error) {
 			return getTrees(ctx, c, d, workloadType, o.Namespace, o.Name, allTypes)
@@ -93,6 +109,13 @@ func Create(ctx context.Context, cfg *rest.Config, o Options) error {
 	}
 
 	return nil
+}
+
+func outputJSON(w io.Writer, trees []*resourceTree) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+
+	return enc.Encode(trees)
 }
 
 // outputPrettyAll prints one section per workload type, with a subtitle showing

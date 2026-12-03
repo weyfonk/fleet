@@ -51,6 +51,40 @@ func TestTree_PrettyFlag(t *testing.T) {
 	}
 }
 
+func TestTree_JSONFlag(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+		env  string
+		want string
+	}{
+		{name: "uses long flag", args: []string{"--json"}, want: "true"},
+		{name: "uses shorthand flag", args: []string{"-j"}, want: "true"},
+		{name: "uses environment variable", env: "true", want: "true"},
+		{name: "ignores false environment variable", env: "false", want: "false"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.env != "" {
+				t.Setenv(cli.JSONOutputEnvVar, tt.env)
+			}
+
+			cmd := cli.NewTree()
+			if len(tt.args) > 0 {
+				if err := cmd.ParseFlags(tt.args); err != nil {
+					t.Fatalf("failed to parse flags: %v", err)
+				}
+			}
+
+			got := cmd.Flag("json").Value.String()
+			if got != tt.want {
+				t.Errorf("expected json %q, got %q", tt.want, got)
+			}
+		})
+	}
+}
+
 func TestTree_NamespaceFlag(t *testing.T) {
 	tests := []struct {
 		name string

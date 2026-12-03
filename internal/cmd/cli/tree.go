@@ -54,6 +54,7 @@ type WorkloadResourceTree struct {
 	FleetClient
 	Type   string `usage:"Type of the workload to look for. Possible values: bundle,gitrepo,helmop. If omitted, all types are listed." short:"t"`
 	Pretty bool   `usage:"Display the tree with box-drawing characters, per-type counts and a summary." short:"p"`
+	JSON   bool   `usage:"Output resource trees as JSON. This is also enabled when FLEET_JSON_OUTPUT is set." short:"j"`
 	// Namespace is inherited from root flags
 }
 
@@ -65,9 +66,18 @@ func (*WorkloadResourceTree) Customize(cmd *cobra.Command) {
 		f.DefValue = ""
 		_ = f.Value.Set("")
 	}
+
+	if jsonOutputFromEnv() {
+		if f := cmd.PersistentFlags().Lookup("json"); f != nil {
+			_ = f.Value.Set("true")
+		}
+	}
 }
 
-// XXX: output in different formats? JSON?
+func jsonOutputFromEnv() bool {
+	value := strings.TrimSpace(os.Getenv(JSONOutputEnvVar))
+	return value != "" && !strings.EqualFold(value, "false") && value != "0"
+}
 
 func (t *WorkloadResourceTree) PersistentPre(_ *cobra.Command, _ []string) error {
 	if err := t.SetupDebug(); err != nil {
@@ -106,6 +116,7 @@ func (t *WorkloadResourceTree) Run(cmd *cobra.Command, args []string) error {
 		Namespace:    t.Namespace,
 		WorkloadType: t.Type,
 		Pretty:       t.Pretty,
+		JSON:         t.JSON || jsonOutputFromEnv(),
 		Out:          cmd.OutOrStdout(),
 	}
 
