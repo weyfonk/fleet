@@ -524,8 +524,7 @@ func TestOutputPretty(t *testing.T) {
 
 	want := "└ GitRepo fleet-local / my-gitrepo\n" +
 		"\t└ bundle fleet-local / my-bundle\n" +
-		"\t → For cluster local\n" +
-		"\t\t└ bundledeployment cluster-ns / my-bundle-local\n" +
+		"\t\t[Cluster: local] bundledeployment cluster-ns / my-bundle-local\n" +
 		"\t\t\t└ content my-non-namespaced-resource"
 	if buf.String() != want {
 		t.Errorf("unexpected output:\n%q\nwant:\n%q", buf.String(), want)

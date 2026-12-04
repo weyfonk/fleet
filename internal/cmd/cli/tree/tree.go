@@ -692,11 +692,11 @@ func outputPretty(w io.Writer, tree resourceTree, prefix, marker string) {
 
 		fmt.Fprintln(w)
 
-		if c.Kind == "bundledeployment" {
-			fmt.Fprintln(w, prefix, "→ For cluster", c.Cluster)
-		}
-
 		childMarker := getPrettyMarker(tree.Children, i)
+
+		if c.Kind == "bundledeployment" {
+			childMarker = fmt.Sprintf("[Cluster: %s] ", c.Cluster)
+		}
 
 		outputPretty(w, *c, "\t"+prefix, childMarker)
 	}
